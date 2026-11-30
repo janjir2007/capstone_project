@@ -486,6 +486,14 @@ def search_summary(query: str, total: int, shown: int, filtered: bool = False) -
 
 
 TARGET_COLUMN = "Дараагийн солилт (км)"  # 9.5a: table + Excel
+PAYMENT_COLUMN = "Төлбөр"  # 9.16c: the table's payment pill of the latest service (Excel has its own column)
+
+
+def plate_display(identifier: str | None) -> str:
+    """9.16c: a plate (or fleet number) as the dashboard and the truck card show it: upper case
+    («1234 уба» -> «1234 УБА»). Screen only: the database key and the search stay as they are
+    (normalization lives only in src/common/plates.py); '—' when missing."""
+    return (identifier or "").strip().upper() or NOT_GIVEN
 
 
 def search_table_rows(vehicles: list[dict]) -> list[dict[str, Any]]:
@@ -498,7 +506,7 @@ def search_table_rows(vehicles: list[dict]) -> list[dict[str, Any]]:
     for v in vehicles:
         last = v.get("last_service") or {}
         rows.append({
-            "Дугаар": v.get("identifier"),
+            "Дугаар": plate_display(v.get("identifier")),  # 9.16c: upper case on screen
             "Компани": (v.get("company") or {}).get("name"),
             "Сүүлд солисон": last.get("service_date"),
             "Гүйлт (км)": last.get("odometer_km"),
@@ -508,8 +516,42 @@ def search_table_rows(vehicles: list[dict]) -> list[dict[str, Any]]:
             "Жолооч": last.get("driver_name"),
             "Утас": phone_text(last.get("driver_phone")) or None,
             "Удаа": v.get("service_count"),
+            PAYMENT_COLUMN: [text] if (text := payment_cell_text(last)) else None,  # one colored pill; old = empty
         })
     return rows
+
+
+def payment_cell_text(service: dict | None) -> str | None:
+    """9.16c table cell: «Авлага · 50 000₮» / «Төлсөн» (no price) / None for a service saved before 9.16b."""
+    badge = payment_badge(service)
+    if badge is None:
+        return None
+    price = service.get("price_mnt")
+    return badge[0] if price is None else f"{badge[0]} · {money_text(price)}"
+
+
+def payment_column_colors(vehicles: list[dict]) -> tuple[list[str], list[str]]:
+    """9.16c: (options, colors) for the «Төлбөр» pill column: every cell text once, each with its status
+    tint (the same tints as the card badges), so st.column_config.MultiselectColumn colors it."""
+    options, colors = [], []
+    for v in vehicles:
+        last = v.get("last_service") or {}
+        text = payment_cell_text(last)
+        if text and text not in options:
+            options.append(text)
+            colors.append(PAYMENT_COLORS[last["payment_status"]][1])
+    return options, colors
+
+
+def service_age_text(service_date: str | None, today: date | None = None) -> str:
+    """9.16c: «11-13-ны үйлчилгээ · 17 хоног» = the SERVICE day (not when it became «Авлага») and the days
+    since it, by the Ulaanbaatar calendar; '' without a readable date."""
+    try:
+        day = date.fromisoformat(str(service_date)[:10])
+    except ValueError:
+        return ""
+    days = ((today or datetime.now(UB).date()) - day).days
+    return f"{day:%m-%d}-ны үйлчилгээ · {days} хоног"
 
 
 def picked_row(rows: list[int], cells: list[tuple[int, str]]) -> int | None:
@@ -1105,9 +1147,8 @@ def payment_view(service: dict | None, due_hours: int = 24) -> dict[str, Any] | 
     note, actions = "", []
     if status == "pending":
         note, actions = f"{due_hours} цагийн дараа Авлага болно", ["paid", "unpaid"]
-    elif status == "unpaid":
-        since = _local(service.get("unpaid_since"))
-        note, actions = (f"{since[:10]}-наас" if since else ""), ["paid"]
+    elif status == "unpaid":  # 9.16c: the service day + days since it (was the unpaid-since day)
+        note, actions = service_age_text(service.get("service_date")), ["paid"]
     elif status == "paid":
         if price == 0:
             note = "Үнэ 0₮ · төлөх зүйлгүй"
@@ -1161,6 +1202,12 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
             "amount": amount, "service_ids": [s["id"] for s in sorted(owed, key=lambda s: s["id"])]}
 
 
+def receivables_label(body: dict | None) -> str:
+    """9.16c: the collapsed «Авлага» list's one line: «Авлагатай машинууд (3) · 140 000₮»."""
+    body = body or {}
+    return f"Авлагатай машинууд ({body.get('total_trucks') or 0}) · {money_text(body.get('total_mnt') or 0)}"
+
+
 def receivable_tiles(body: dict | None) -> list[tuple[str, str, str]]:
     """Dashboard «Төлбөр» tiles (value, unit, label): «Авлага ₮» total + how many services."""
     body = body or {}
@@ -1175,14 +1222,13 @@ def receivable_rows(body: dict | None) -> list[dict[str, Any]]:
         n, no_price = t.get("services") or 0, t.get("services_no_price") or 0
         all_unpriced = n > 0 and no_price == n  # nothing to add up: show «Үнэ оруулаагүй», not «0₮»
         what = f"{n} үйлчилгээ" + (f" · {PRICE_NOT_GIVEN}: {no_price}" if no_price and not all_unpriced else "")
-        since = _local(t.get("oldest_unpaid_since"))
         rows.append({
             "vehicle_id": t.get("vehicle_id"),
-            "plate": t.get("identifier") or NOT_GIVEN,
+            "plate": plate_display(t.get("identifier")),
             "company": t.get("company_name") or "",
             "amount": PRICE_NOT_GIVEN if all_unpriced else money_text(t.get("amount_mnt") or 0),
             "what": what,
-            "since": f"{since[:10]}-наас" if since else "",
+            "service": service_age_text(t.get("oldest_service_date")),  # 9.16c: the oldest «Авлага» service
             "phone": phone_text(t.get("driver_phone")),
             "tel": tel_url(t.get("driver_phone")),
         })

@@ -614,7 +614,8 @@ def test_search_table_rows_keeps_numbers() -> None:
     [row] = logic.search_table_rows([ROW])
     assert row == {"Дугаар": "0001 ТЕС", "Компани": "Туршилт ХХК", "Сүүлд солисон": "2026-09-01",
                    "Гүйлт (км)": 205000, "Дараагийн солилт (км)": 220000, "Тос": "15W-40", "Литр": 30.0,
-                   "Жолооч": "Тест Д.", "Утас": "9911 0001", "Удаа": 3}  # 9.5a: target instead of «Төлөв»
+                   "Жолооч": "Тест Д.", "Утас": "9911 0001", "Удаа": 3,  # 9.5a: target instead of «Төлөв»
+                   "Төлбөр": None}  # 9.16c: a service saved before 9.16b has no payment -> empty cell
 
 
 def test_search_table_rows_without_service() -> None:
@@ -903,9 +904,11 @@ def test_payment_view_per_status():
     pending = logic.payment_view(_svc("pending"), due_hours=24)
     assert (pending["label"], pending["price"], pending["actions"]) == ("Хүлээгдэж байна", "80 000₮", ["paid", "unpaid"])
     assert pending["note"] == "24 цагийн дараа Авлага болно"
-    unpaid = logic.payment_view(_svc("unpaid", None, unpaid_since="2026-11-12T18:00:00Z"))
+    unpaid = logic.payment_view(_svc("unpaid", None, service_date="2026-11-10", unpaid_since="2026-11-12T18:00:00Z"))
     assert (unpaid["label"], unpaid["price"], unpaid["actions"]) == ("Авлага", "Үнэ оруулаагүй", ["paid"])
-    assert unpaid["note"] == "2026-11-13-наас"                         # UTC 18:00 = next day in UB
+    # 9.16c: the SERVICE day + days since it (was «2026-11-13-наас», the unpaid-since day)
+    assert unpaid["note"] == logic.service_age_text("2026-11-10") and unpaid["note"].startswith("11-10-ны үйлчилгээ · ")
+    assert "11-13" not in unpaid["note"]
     paid = logic.payment_view(_svc("paid", paid_at="2026-11-14T07:20:00Z"))
     assert (paid["actions"], paid["note"]) == (["undo_paid"], "Төлсөн: 2026-11-14 15:20")
 
@@ -939,16 +942,61 @@ def test_unpaid_notice():
 def test_receivable_tiles_and_rows():
     body = {"total_mnt": 340000, "count": 6, "count_no_price": 1, "trucks": [
         {"vehicle_id": 3, "identifier": "1234 УБА", "company_name": "Говь", "services": 2, "amount_mnt": 160000,
-         "services_no_price": 1, "oldest_unpaid_since": "2026-11-13T10:00:00+08:00", "driver_phone": "99112233"}]}
+         "services_no_price": 1, "oldest_service_date": "2026-11-05", "oldest_unpaid_since": "2026-11-13T10:00:00+08:00",
+         "driver_phone": "99112233"}]}
     assert logic.receivable_tiles(body) == [("340 000", "₮", "Авлага"), ("6", "", "Авлагатай үйлчилгээ")]
     assert logic.receivable_tiles(None) == [("0", "₮", "Авлага"), ("0", "", "Авлагатай үйлчилгээ")]
     (row,) = logic.receivable_rows(body)
     assert row == {"vehicle_id": 3, "plate": "1234 УБА", "company": "Говь", "amount": "160 000₮",
-                   "what": "2 үйлчилгээ · Үнэ оруулаагүй: 1", "since": "2026-11-13-наас", "phone": "9911 2233",
-                   "tel": "tel:99112233"}
+                   "what": "2 үйлчилгээ · Үнэ оруулаагүй: 1", "service": logic.service_age_text("2026-11-05"),
+                   "phone": "9911 2233", "tel": "tel:99112233"}
+    assert row["service"].startswith("11-05-ны үйлчилгээ · ") and "11-13" not in row["service"]  # never unpaid_since
     (only_unpriced,) = logic.receivable_rows({"trucks": [{"identifier": "9012 УБТ", "services": 1, "amount_mnt": 0,
                                                           "services_no_price": 1}]})
     assert (only_unpriced["amount"], only_unpriced["what"]) == ("Үнэ оруулаагүй", "1 үйлчилгээ")
+
+
+def test_service_age_text_counts_days_in_ulaanbaatar():
+    """9.16c: «MM-DD-ны үйлчилгээ · N хоног», N = days from the service to today (UB calendar)."""
+    from datetime import date as d
+    assert logic.service_age_text("2026-11-13", today=d(2026, 11, 30)) == "11-13-ны үйлчилгээ · 17 хоног"
+    assert logic.service_age_text("2026-11-30", today=d(2026, 11, 30)) == "11-30-ны үйлчилгээ · 0 хоног"
+    assert logic.service_age_text("2025-12-31", today=d(2026, 1, 2)) == "12-31-ны үйлчилгээ · 2 хоног"
+    assert logic.service_age_text(None) == logic.service_age_text("bad") == ""
+    # no day given -> today in Ulaanbaatar (UTC+8), not the machine's clock
+    from datetime import datetime
+    ub_today = datetime.now(logic.UB).date()
+    assert logic.service_age_text(ub_today.isoformat()).endswith("· 0 хоног")
+
+
+def test_payment_cell_and_colors():
+    """9.16c «Төлбөр» column: label + price, label only without a price, None (empty) before 9.16b;
+    each text gets its status tint (the card badge colors)."""
+    rows = [{"last_service": {"payment_status": "unpaid", "price_mnt": 50000}},
+            {"last_service": {"payment_status": "paid", "price_mnt": None}},
+            {"last_service": {"payment_status": "pending", "price_mnt": 85000}},
+            {"last_service": {"payment_status": None}}, {"last_service": None},
+            {"last_service": {"payment_status": "unpaid", "price_mnt": 50000}}]
+    cells = [r[logic.PAYMENT_COLUMN] for r in logic.search_table_rows(rows)]
+    assert cells == [["Авлага · 50 000₮"], ["Төлсөн"], ["Хүлээгдэж байна · 85 000₮"], None, None, ["Авлага · 50 000₮"]]
+    options, colors = logic.payment_column_colors(rows)
+    assert options == ["Авлага · 50 000₮", "Төлсөн", "Хүлээгдэж байна · 85 000₮"]          # each once
+    assert colors == [logic.PAYMENT_COLORS[s][1] for s in ("unpaid", "paid", "pending")]
+
+
+def test_receivables_label():
+    """9.16c: the collapsed list's one line."""
+    assert logic.receivables_label({"total_trucks": 3, "total_mnt": 340000}) == "Авлагатай машинууд (3) · 340 000₮"
+    assert logic.receivables_label(None) == "Авлагатай машинууд (0) · 0₮"
+
+
+def test_plate_display_upper_case_screen_only():
+    """9.16c: upper case on screen, spaces kept (not normalize_plate: that is the DB key, src/common/plates.py)."""
+    assert logic.plate_display("1234 уба") == "1234 УБА"
+    assert logic.plate_display("  өү-12 ") == "ӨҮ-12"
+    assert logic.plate_display(None) == logic.plate_display("") == "—"
+    assert logic.search_table_rows([{"identifier": "0007 тес"}])[0]["Дугаар"] == "0007 ТЕС"
+    assert logic.receivable_rows({"trucks": [{"identifier": "0007 тес"}]})[0]["plate"] == "0007 ТЕС"
 
 
 def test_saved_payment_text_and_export_columns():

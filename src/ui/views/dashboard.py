@@ -24,6 +24,9 @@ the 480 px phone column (common.CSS). Below 768 px this screen is one column too
 - Filters (step 2): date range, company, route, oil grade, sent with the search. «Excel татах»
   downloads one row per matching service (src/ui/export.py, built in memory, nothing stored).
 - Due list from GET /reminders/due, read only (sending stays on «Сануулга»).
+- 9.16c order: «Ажил» → «Машинууд» + «Төлбөр» tiles → «Машин хайх» («Бүх машин» table, newest first) →
+  «Авлагатай машинууд (N) · total ₮», collapsed (open = one compact row per truck: plate · amount ·
+  «MM-DD-ны үйлчилгээ · N хоног» · «Залгах») → due list. The table has a «Төлбөр» pill column. Plates upper case on screen (logic.plate_display; search unchanged).
 - 9.16b «Төлбөр» (manual payment, contract v0.22; replaces the hidden Artlab block of 9.6b-5, which stays
   off with Artlab): «Авлага ₮» + «Авлагатай үйлчилгээ» tiles, «Үнэ оруулаагүй: N», and the trucks with
   «Авлага» from GET /payments/receivables, biggest amount first (tap = its history; phone + «Залгах»,
@@ -49,6 +52,8 @@ DASH_IDS = "dash_ids"          # vehicle ids in table order (the table selection
 DASH_PERIOD = "dash_period"    # «Ажил» switch: today | week | month (GET /stats/period)
 DASH_SCROLL = "dash_scroll"    # True -> scroll the just-opened history into view on this run
 DASH_SCROLLS = "dash_scrolls"  # counter: makes each scroll script new, so the browser runs it again
+DASH_OWED = "dash_owed"        # 9.16c: the «Авлагатай машинууд» expander (widget state: open True / closed)
+DASH_OWED_KEEP = "dash_owed_keep"  # its copy that outlives the widget (another screen opened), this session only
 SEGMENT_KEY = FILTER_WIDGETS["segment"]  # a card tap writes the «Сегмент» filter widget
 TABLE_KEY = "dash_table"
 WIDE_PX = 768                  # computer layout from this viewport width (9.12; was 1024)
@@ -151,14 +156,26 @@ WIDE_CSS = f"""
 /* 9.6b-5: payments */
 .sync {{font-size: 13px; color: var(--muted);}} .sync.red {{color: #B42318; font-weight: 500;}}
 .unpaid-sum {{font-size: 15px;}} .unpaid-sum b {{font-weight: 600;}}
-/* one stacked block per receipt (phone first): plate + amount, who + how long, «Залгах» */
-.unpaid .pay {{padding: 0;}} .unpaid .pay.sep {{border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px;}}
-.unpaid .top {{display: flex; align-items: center; justify-content: space-between; gap: 12px;}}
-.unpaid .noplate {{font-size: 15px; font-weight: 500; color: var(--muted);}}
-.unpaid .amt {{font-size: 16px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;}}
-.unpaid .n {{font-size: 15px; margin-top: 8px;}} .unpaid .m {{font-size: 13px; color: var(--muted); margin-top: 2px;}}
-.unpaid .call {{display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 10px;
-  padding: 0 20px; border-radius: 12px; background: var(--fill); color: var(--ink) !important; text-decoration: none;
+/* 9.16c «Авлагатай машинууд»: one line (▾ / ▴) until opened; open = one compact row per truck,
+   plate (tap = history) · amount over since-date · «Залгах», never wider than the 390 px phone */
+.st-key-card_dash_unpaid [data-testid="stExpander"] summary p::after {{content: " ▾";}}
+.st-key-card_dash_unpaid [data-testid="stExpander"] details[open] summary p::after {{content: " ▴";}}
+.st-key-card_dash_unpaid [data-testid="stExpanderDetails"] > div {{gap: 0 !important;}}
+[class*="st-key-owedrow_"] {{flex-wrap: nowrap !important; gap: 12px !important; min-height: 56px;
+  padding: 6px 0; border-bottom: 1px solid var(--line);}}
+[class*="st-key-owedrow_"]:last-of-type {{border-bottom: none;}}
+[class*="st-key-owedrow_"] > div {{width: auto !important; min-width: 0;}}
+[class*="st-key-owedrow_"] > div:first-child, [class*="st-key-owedrow_"] > div:last-child {{flex: none;}}
+[class*="st-key-owedrow_"] > div:nth-child(2) {{flex: 1 1 auto;}}
+[class*="st-key-owedrow_"] .stButton button {{min-height: 44px; padding: 6px 12px !important; border-radius: 10px;
+  background: var(--fill) !important; color: var(--ink) !important;}}
+[class*="st-key-owedrow_"] .stButton button p {{font-size: 15px; font-weight: 600; letter-spacing: .02em;
+  white-space: nowrap; font-variant-numeric: tabular-nums;}}
+.owed-mid {{display: flex; flex-direction: column; min-width: 0; line-height: 1.3;}}
+.owed-mid .amt {{font-size: 15px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;}}
+.owed-mid .since {{font-size: 13px; color: var(--muted);}}  /* may wrap to 2 lines on a phone */
+.st-key-card_dash_unpaid .call {{display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: 0 16px; border-radius: 12px; background: var(--fill); color: var(--ink) !important; text-decoration: none;
   font-size: 15px; font-weight: 500; white-space: nowrap; touch-action: manipulation;}}
 .st-key-dash_hist_top > [data-testid="stElementContainer"]:first-child {{flex: 1 1 auto; min-width: 0; width: auto !important;}}
 </style>
@@ -248,15 +265,27 @@ def scroll_to_history() -> None:
 </script>""", unsafe_allow_javascript=True)
 
 
-def payments_section() -> int:
-    """«Төлбөр» (9.16b): «Авлага ₮» tiles, «Үнэ оруулаагүй: N», trucks with «Авлага» (biggest first).
-    Returns the API's PAYMENT_DUE_HOURS (24 when the call failed) for the history panel's note."""
-    st.subheader("Төлбөр")
+def load_receivables() -> dict | None:
+    """GET /payments/receivables once per run (tiles + list); None after an error (shown once)."""
     try:
-        owed = api_client.receivables(limit=PHONE_CARDS_MAX)
+        return api_client.receivables(limit=PHONE_CARDS_MAX)
     except api_client.ApiError as exc:
         common.show_api_error(exc)
-        return 24
+        return None
+
+
+def remember_owed() -> None:
+    """«Авлагатай машинууд» opened or closed: keep it. Streamlit forgets a widget's state when another
+    screen is shown; this plain session value does not, so the dashboard comes back the same way."""
+    st.session_state[DASH_OWED_KEEP] = bool(st.session_state.get(DASH_OWED))
+
+
+def payment_tiles(owed: dict | None) -> None:
+    """«Төлбөр» (9.16b): «Авлага ₮» + «Авлагатай үйлчилгээ» tiles and «Үнэ оруулаагүй: N».
+    9.16c: only the tiles stay up here; the trucks are in receivables_list, below the table."""
+    st.subheader("Төлбөр")
+    if owed is None:
+        return
     tiles = "".join(
         f'<div><div class="v">{html.escape(value)}{f"<small>{unit}</small>" if unit else ""}</div>'
         f'<div class="k">{html.escape(label)}</div></div>'
@@ -264,26 +293,34 @@ def payments_section() -> int:
     common.html_block(f'<div class="tiles kpi">{tiles}</div>')
     if owed.get("count_no_price"):
         common.html_block(f'<span class="muted">{logic.PRICE_NOT_GIVEN}: {owed["count_no_price"]}</span>')
+
+
+def receivables_list(owed: dict | None) -> None:
+    """9.16c: the trucks with «Авлага», BELOW the table, collapsed to one line «Авлагатай машинууд (N) ·
+    total ₮». Open: one compact row per truck (biggest amount first): plate (tap = its history) · amount ·
+    service day + days · «Залгах». Open/closed is kept in session_state (remember_owed): this session only."""
+    if owed is None:
+        return
     rows = logic.receivable_rows(owed)
     with st.container(key="card_dash_unpaid"):
         if not rows:
             common.html_block('<span class="muted">Авлага алга.</span>')
-            return owed.get("due_hours") or 24
-        for i, r in enumerate(rows):
-            with st.container(key=f"dash_owed_{r['vehicle_id']}"):
-                call = f'<a class="call" href="{html.escape(r["tel"])}">Залгах</a>' if r["tel"] else ""
-                meta = " · ".join(x for x in (r["what"], r["since"], r["phone"]) if x)
-                common.html_block(
-                    f'<div class="unpaid"><div class="pay{"" if i == 0 else " sep"}"><div class="top">'
-                    f'<span class="plate">{html.escape(r["plate"])}</span>'
-                    f'<span class="amt">{html.escape(r["amount"])}</span></div>'
-                    f'<div class="n">{html.escape(r["company"])}</div><div class="m">{html.escape(meta)}</div>'
-                    f'{call}</div></div>')
-                st.button(f"{r['plate']} · түүх", key=f"dash_owed_open_{r['vehicle_id']}", type="tertiary",
-                          on_click=open_history, args=(r["vehicle_id"],))
-        if (owed.get("total_trucks") or 0) > len(rows):
-            common.html_block(f'<span class="muted">Эхний {len(rows)} машин ({owed["total_trucks"]}-аас).</span>')
-    return owed.get("due_hours") or 24
+            return
+        box = st.expander(logic.receivables_label(owed), expanded=st.session_state.get(DASH_OWED_KEEP, False),
+                          key=DASH_OWED, on_change=remember_owed)  # collapsed by default
+        with box:
+            if not box.open:  # collapsed: the rows are not even built
+                return
+            for r in rows:
+                with st.container(key=f"owedrow_{r['vehicle_id']}", horizontal=True, vertical_alignment="center"):
+                    st.button(r["plate"], key=f"dash_owed_open_{r['vehicle_id']}", type="tertiary",
+                              help="Түүх харах", on_click=open_history, args=(r["vehicle_id"],))
+                    common.html_block(f'<div class="owed-mid"><span class="amt">{html.escape(r["amount"])}</span>'
+                                      f'<span class="since">{html.escape(r["service"])}</span></div>')
+                    if r["tel"]:
+                        common.html_block(f'<a class="call" href="{html.escape(r["tel"])}">Залгах</a>')
+            if (owed.get("total_trucks") or 0) > len(rows):
+                common.html_block(f'<span class="muted">Эхний {len(rows)} машин ({owed["total_trucks"]}-аас).</span>')
 
 
 def current_filters() -> dict:
@@ -335,6 +372,7 @@ def results_table(vehicles: list[dict], search_key: str) -> None:
     (a kept selection would point at a row number of the OLD results)."""
     st.session_state[DASH_IDS] = [v["id"] for v in vehicles]
     key = f"{TABLE_KEY}:{search_key}"
+    options, colors = logic.payment_column_colors(vehicles)
     with st.container(key="dash_table_wrap"):
         st.dataframe(
             logic.search_table_rows(vehicles), key=key, on_select=partial(on_table_select, key),  # no args= here
@@ -346,6 +384,8 @@ def results_table(vehicles: list[dict], search_key: str) -> None:
                 "Гүйлт (км)": st.column_config.NumberColumn(format="localized"),
                 logic.TARGET_COLUMN: st.column_config.NumberColumn(format="localized"),
                 "Литр": st.column_config.NumberColumn(format="%.1f"),
+                # 9.16c: the latest service's payment as a pill in the card badge tint; empty = before 9.16b
+                logic.PAYMENT_COLUMN: st.column_config.MultiselectColumn(options=options, color=colors),
             },
         )
 
@@ -360,11 +400,11 @@ def results_cards(vehicles: list[dict]) -> None:
                 last.get("driver_name"), last.get("driver_phone"))) if p and p != logic.NOT_GIVEN)
             with st.container(key=f"act_dash_{v['id']}"):
                 common.html_block(
-                    f'<div class="vrow"><span class="plate">{html.escape(v["identifier"])}</span>'
+                    f'<div class="vrow"><span class="plate">{html.escape(logic.plate_display(v["identifier"]))}</span>'
                     f'<span class="co">{html.escape((v.get("company") or {}).get("name", ""))}</span></div>'
                     f'<div class="act-s">{html.escape(sub or logic.NOT_GIVEN)}</div>'
                 )
-                st.button(f"{v['identifier']} · түүх", key=f"dash_open_{v['id']}", width="stretch",
+                st.button(f"{logic.plate_display(v['identifier'])} · түүх", key=f"dash_open_{v['id']}", width="stretch",
                           on_click=open_history, args=(v["id"],))
     if len(vehicles) > PHONE_CARDS_MAX:
         common.html_block(f'<span class="muted">Эхний {PHONE_CARDS_MAX} машин. Хайлтаа нарийсгана уу.</span>')
@@ -379,7 +419,8 @@ def history_panel(vehicle_id: int, due_hours: int = 24) -> None:
         return
     with st.container(key="card_dash_history"):
         with st.container(horizontal=True, vertical_alignment="center", key="dash_hist_top"):
-            common.plate_box(card["identifier"], common.segment_chip_html(card.get("segment"), card.get("service_count")))
+            common.plate_box(logic.plate_display(card["identifier"]),
+                             common.segment_chip_html(card.get("segment"), card.get("service_count")))
             st.button("Хаах", key="dash_close", type="tertiary", on_click=open_history, args=(None,))
         facts = [(card.get("company") or {}).get("name"), card.get("vehicle_model")]
         common.html_block(f'<div class="line">{html.escape(" · ".join(f for f in facts if f))}</div>')
@@ -441,7 +482,11 @@ period_section()
 st.subheader("Машинууд")
 segment_cards()
 
-due_hours = payments_section()  # 9.16b
+# 9.16c order: tiles (Машинууд + Төлбөр) -> «Бүх машин» table -> «Авлагатай машинууд» (collapsed),
+# so a long «Авлага» list never pushes the newest trucks down.
+owed = load_receivables()
+due_hours = (owed or {}).get("due_hours") or 24  # the history panel's «24 цагийн дараа» note
+payment_tiles(owed)  # 9.16b
 
 st.subheader("Машин хайх")
 # Search BEFORE drawing the form: the form's values are already in session_state (last submit),
@@ -498,6 +543,7 @@ if found is not None:
         if st.session_state.pop(DASH_SCROLL, False):
             scroll_to_history()
 
+receivables_list(owed)  # 9.16c: below the table, collapsed
 due_list()
 
 common.logout_button()

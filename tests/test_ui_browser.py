@@ -341,6 +341,33 @@ def test_payments_fit_phone(ui_url, phone_page, shot_dir) -> None:
     _check_phone_width(phone_page, shot_dir, "screen_dashboard_payments")
 
 
+def test_dashboard_receivables_list_fits_phone(ui_url, phone_page, shot_dir) -> None:
+    """9.16c: «Авлагатай машинууд (N) · total ₮» is one line BELOW the table until tapped; open, every truck
+    is one compact row inside 390 px (no sideways scroll) with 44 px plate and «Залгах» tap targets.
+    Skipped when the API's database has no «Авлага»."""
+    phone_page.goto(ui_url + "/dashboard")
+    phone_page.wait_for_selector("text=Машинууд", timeout=20000)
+    phone_page.wait_for_timeout(1500)
+    summary = phone_page.locator(".st-key-card_dash_unpaid summary")
+    if summary.count() == 0:
+        pytest.skip("no «Авлага» in this API's database")
+    assert phone_page.locator('[class*="st-key-owedrow_"]').count() == 0          # collapsed by default
+    cards = phone_page.locator('[class*="st-key-act_dash_"]').first.bounding_box()
+    assert summary.bounding_box()["y"] > cards["y"]                               # below the truck list
+    summary.click()
+    rows = phone_page.locator('[class*="st-key-owedrow_"]')
+    rows.first.wait_for(timeout=15000)
+    for i in range(rows.count()):
+        row = rows.nth(i)
+        box = row.bounding_box()
+        assert box["x"] + box["width"] <= PHONE["width"] and box["height"] < 90, box   # one compact row
+        for target in (row.locator("button"), row.locator(".call")):
+            if target.count():
+                t = target.first.bounding_box()
+                assert t["height"] >= 44 and t["x"] + t["width"] <= PHONE["width"], t
+    _check_phone_width(phone_page, shot_dir, "screen_dashboard_receivables")
+
+
 def test_card_payment_pills_fit_phone(ui_url, phone_page, shot_dir) -> None:
     """9.6b-5: the card's payment pill under each service stays inside 390 px."""
     plate = os.environ.get("UI_BROWSER_PLATE")

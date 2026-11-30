@@ -1478,7 +1478,7 @@ def test_dashboard_lists_every_truck_then_searches(fake_api) -> None:
     table = at.dataframe[0].value
     assert list(table["Дугаар"]) == ["0002 ТЕС"]
     assert list(table.columns) == ["Дугаар", "Компани", "Сүүлд солисон", "Гүйлт (км)", "Дараагийн солилт (км)",
-                                   "Тос", "Литр", "Жолооч", "Утас", "Удаа"]  # 9.5a: target instead of «Төлөв»
+                                   "Тос", "Литр", "Жолооч", "Утас", "Удаа", "Төлбөр"]  # 9.5a target; 9.16c «Төлбөр»
     assert list(table["Дараагийн солилт (км)"]) == [215000]
     assert at.dataframe[0].proto.placeholder == "—"  # 9.5a: empty cells show «—», never "None"
     assert "«говь» · 1 машин" in html_blocks(at)
@@ -1830,7 +1830,9 @@ def test_card_unpaid_shows_since_and_history_pills(fake_api) -> None:
     set_payment(fake_api, 1, "paid", 70000)
     set_payment(fake_api, 2, "unpaid", 60000)
     page = html_blocks(open_card())
-    assert "2026-10-11-наас" in page
+    service_day = next(s for s in fake_api.services if s["id"] == 2)["service_date"]
+    assert logic.service_age_text(service_day) in page                 # 9.16c: the service day + days
+    assert "2026-10-11-наас" not in page                               # never the unpaid-since day
     assert "Авлага · 60\u00a0000₮" in page and "Төлсөн · 70\u00a0000₮" in page
     assert page.count('class="pill-st pay"') == 2                     # one per service
     assert "Төлөөгүй" not in page                                     # the old label is gone
@@ -1878,26 +1880,136 @@ def test_card_409_is_a_friendly_message(fake_api, code, price) -> None:
 
 # --- dashboard ------------------------------------------------------------------------------
 
-def test_dashboard_receivables_tiles_and_trucks_biggest_first(fake_api) -> None:
-    seed_two(fake_api)
-    fake_api._add_service(1, {"service_date": "2026-10-01", "odometer_km": 215000, "oil_grade": "10W-40",
-                              "liters": 32.0, "driver_phone": "88119900"})
-    set_payment(fake_api, 1, "unpaid", 50000)
-    set_payment(fake_api, 3, "unpaid", None)
-    set_payment(fake_api, 2, "unpaid", 90000)
+def seed_receivables(fake: FakeApi) -> None:
+    """Two trucks with «Авлага»: 0003 ТЕС 90 000₮ (service 2) and 0002 ТЕС 50 000₮ + one without a price."""
+    seed_two(fake)
+    fake._add_service(1, {"service_date": "2026-10-01", "odometer_km": 215000, "oil_grade": "10W-40",
+                          "liters": 32.0, "driver_phone": "88119900"})
+    set_payment(fake, 1, "unpaid", 50000)
+    set_payment(fake, 3, "unpaid", None)
+    set_payment(fake, 2, "unpaid", 90000)
+
+
+def open_owed(at: AppTest) -> AppTest:
+    """Open «Авлагатай машинууд» (what remember_owed stores after a tap on its line) and rerun.
+    AppTest cannot click an expander, so the kept value is set."""
+    at.session_state["dash_owed_keep"] = True
+    return on(at, DASHBOARD).run()
+
+
+def walk(node):
+    """Every element of an AppTest tree, in screen order (top to bottom)."""
+    yield node
+    for child in getattr(node, "children", {}).values():
+        yield from walk(child)
+
+
+def test_dashboard_receivables_tiles_stay_on_top(fake_api) -> None:
+    seed_receivables(fake_api)
     at = run_app(DASHBOARD)
     page = html_blocks(at)
     assert not at.exception and "Төлбөр" in texts(at.subheader)
     assert '<div class="v">140 000<small>₮</small></div><div class="k">Авлага</div>' in page
     assert '<div class="v">3</div><div class="k">Авлагатай үйлчилгээ</div>' in page
     assert "Үнэ оруулаагүй: 1" in page
-    assert page.index('<span class="plate">0003 ТЕС</span>') < page.index('<span class="plate">0002 ТЕС</span>')
-    assert "2 үйлчилгээ · Үнэ оруулаагүй: 1" in page
+
+
+def test_dashboard_order_tiles_then_table_then_receivables(fake_api) -> None:
+    """9.16c: tiles (Машинууд + Төлбөр) -> «Бүх машин» table -> «Авлагатай машинууд» -> due list."""
+    seed_receivables(fake_api)
+    at = open_owed(run_app(DASHBOARD))  # even open, the list stays below the table
+    order = [(type(n).__name__, getattr(n, "key", None) or getattr(n, "value", None)) for n in walk(at.main)]
+    names = [name for kind, name in order if kind in ("Subheader", "Dataframe", "Expander") or
+             (kind == "Markdown" and isinstance(name, str) and "Сануулах машин" in name)]
+    flat = [n if not str(n).startswith("dash_table:") else "table" for n in names]
+    flat = ["due" if "Сануулах машин" in str(n) else n for n in flat]
+    assert [n for n in flat if n in ("Ажил", "Машинууд", "Төлбөр", "Машин хайх", "table", "dash_owed", "due")] == \
+        ["Ажил", "Машинууд", "Төлбөр", "Машин хайх", "table", "dash_owed", "due"]
+    # the phone cards (newest first, unchanged) also come before the list
+    page = html_blocks(at)
+    assert page.index('class="vrow"') < page.index('class="owed-mid"')
+
+
+def test_dashboard_receivables_collapsed_with_count_and_total(fake_api) -> None:
+    seed_receivables(fake_api)
+    at = run_app(DASHBOARD)
+    (owed,) = [e for e in at.expander if e.label.startswith("Авлагатай")]
+    assert owed.label == "Авлагатай машинууд (2) · 140 000₮"
+    assert not [b for b in at.button if (b.key or "").startswith("dash_owed_open_")]  # collapsed: no rows
+    assert 'class="owed-mid"' not in html_blocks(at) and 'class="call"' not in html_blocks(at)
+
+
+def test_dashboard_receivables_open_compact_rows(fake_api) -> None:
+    """Open: one row per truck, biggest first: plate (tap = history) · amount · since-date · «Залгах».
+    No big card (no company / «N үйлчилгээ» lines)."""
+    seed_receivables(fake_api)
+    at = open_owed(run_app(DASHBOARD))
+    assert not at.exception
+    rows = [b for b in at.button if (b.key or "").startswith("dash_owed_open_")]
+    assert [b.label for b in rows] == ["0003 ТЕС", "0002 ТЕС"]             # biggest amount first
+    page = html_blocks(at)
+    service_day = next(s for s in fake_api.services if s["id"] == 2)["service_date"]
+    assert ('<div class="owed-mid"><span class="amt">90 000₮</span>'
+            f'<span class="since">{logic.service_age_text(service_day)}</span></div>') in page
+    assert "2026-10-11" not in page                                        # never unpaid_since
     assert '<a class="call" href="tel:88119900">Залгах</a>' in page
-    at = at.button(key="dash_owed_open_1").click().run()             # tap = that truck's history
+    assert "2 үйлчилгээ" not in page and 'class="unpaid"' not in page       # no big cards
+    at = at.button(key="dash_owed_open_1").click().run()                    # tap the plate = its history
     assert at.session_state["dash_vid"] == 1
+    assert [b.key for b in at.button if (b.key or "").startswith("dash_owed_open_")]  # the list stays open
 
 
+def test_dashboard_receivables_open_state_kept_for_the_session(fake_api) -> None:
+    """Another screen and back: still open (Streamlit drops widget state, the kept copy stays)."""
+    seed_receivables(fake_api)
+    at = open_owed(run_app(DASHBOARD))
+    at = at.switch_page("views/home.py").run()
+    at = at.switch_page(DASHBOARD).run()
+    assert at.session_state["dash_owed_keep"] is True
+    assert [b for b in at.button if (b.key or "").startswith("dash_owed_open_")]
+
+
+def test_dashboard_receivables_css_fits_a_phone() -> None:
+    """390 px (checked for real in tests/test_ui_browser.py, opt-in): a row never wraps or widens the page;
+    plate and «Залгах» keep their size, the middle shrinks; every tap target is 44 px."""
+    css = (Path(APP).parent / "views" / "dashboard.py").read_text()
+    assert '[class*="st-key-owedrow_"] {{flex-wrap: nowrap !important;' in css
+    assert '[class*="st-key-owedrow_"] > div {{width: auto !important; min-width: 0;}}' in css
+    assert '[class*="st-key-owedrow_"] > div:nth-child(2) {{flex: 1 1 auto;}}' in css
+    assert css.count("min-height: 44px") >= 2                          # plate button + «Залгах»
+
+
+def test_dashboard_table_payment_column(fake_api) -> None:
+    """9.16c: «Төлбөр» = the latest service's status + price as a colored pill; empty before 9.16b."""
+    seed_two(fake_api)                                   # vehicle 1 = 0002 ТЕС (service 1), 2 = 0003 ТЕС (service 2)
+    set_payment(fake_api, 1, "unpaid", 50000)
+    at = run_app(DASHBOARD)
+    table = at.dataframe[0].value
+    cells = dict(zip(table["Дугаар"], table["Төлбөр"]))
+    assert list(cells["0002 ТЕС"]) == ["Авлага · 50 000₮"]
+    assert cells["0003 ТЕС"] is None                     # old service: empty cell
+    column = json.loads(at.dataframe[0].proto.columns)["Төлбөр"]
+    assert column["type_config"] == {"type": "multiselect", "options": [   # pill in the «Авлага» badge tint
+        {"value": "Авлага · 50 000₮", "color": logic.PAYMENT_COLORS["unpaid"][1]}]}
+
+
+def test_plates_upper_case_on_dashboard_and_card(fake_api) -> None:
+    """9.16c: a plate saved in lower case shows upper case in the table, the phone cards, the «Авлага» rows,
+    the dashboard history header and the truck card header. The search sends what was typed."""
+    fake_api.add_vehicle("0007 тес", "Говь Тест ХХК", service_date="2026-10-02", odometer_km=1000,
+                         oil_grade="15W-40", liters=30.0, driver_phone="99110007")
+    set_payment(fake_api, 1, "unpaid", 70000)
+    at = run_app(DASHBOARD)
+    assert at.dataframe[0].value["Дугаар"].tolist() == ["0007 ТЕС"]
+    assert '<span class="plate">0007 ТЕС</span>' in html_blocks(at) and "0007 тес" not in html_blocks(at)
+    at = open_owed(at)
+    assert [b.label for b in at.button if (b.key or "").startswith("dash_owed_open_")] == ["0007 ТЕС"]
+    at = at.button(key="dash_owed_open_1").click().run()
+    assert '<span class="plate">0007 ТЕС</span>' in html_blocks(on(at, DASHBOARD).run())  # history header
+    at.text_input(key="dash_q").set_value("тес")
+    at = click(on(at, DASHBOARD), "Хайх")
+    assert fake_api.searches[-1] == "тес" and at.dataframe[0].value["Дугаар"].tolist() == ["0007 ТЕС"]                                     # search unchanged
+    assert '<span class="plate lg">0007 ТЕС</span>' in html_blocks(open_card(1))
 def test_dashboard_no_receivables(fake_api) -> None:
     seed_two(fake_api)
     at = run_app(DASHBOARD)

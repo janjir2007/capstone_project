@@ -174,8 +174,8 @@ else:
 
 if card:
     common.remember_viewed(card)
-    common.plate_box(card["identifier"], common.segment_chip_html(card.get("segment"), card.get("service_count")),
-                     large=True)
+    common.plate_box(logic.plate_display(card["identifier"]),  # 9.16c: upper case on screen
+                     common.segment_chip_html(card.get("segment"), card.get("service_count")), large=True)
     facts = [(card.get("company") or {}).get("name"), card.get("vehicle_model")]
     common.html_block(f'<div class="line">{html.escape(" · ".join(f for f in facts if f))}</div>')
     common.render_target(card)
