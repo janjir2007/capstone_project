@@ -13,10 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 
-from scripts import messenger_get_started as G
-from src.api.config import ConfigError, MessengerSettings, messenger_settings
-from src.api.messenger import texts
-from src.api.reminders import sms_parts
+from backend.tools import messenger_get_started as G
+from backend.api.config import ConfigError, MessengerSettings, messenger_settings
+from backend.api.messenger import texts
+from backend.api.reminders import sms_parts
 from tests.test_api_data import pg  # noqa: F401  (fixture)
 from tests.test_messenger import (ON, PAGE_ID, PAGE_TOKEN, VERSION, FakeSender, at, bot, message,  # noqa: F401
                                   ref_of, referral, send_events, truck)
@@ -28,7 +28,7 @@ ON_LINK = MessengerSettings(**{**ON.__dict__, "page_username": PAGE})
 
 
 def use(client: TestClient, settings: MessengerSettings) -> None:  # noqa: F811
-    from src.api.routers.reminders import get_messenger_settings
+    from backend.api.routers.reminders import get_messenger_settings
 
     client.app.dependency_overrides[get_messenger_settings] = lambda: settings
 

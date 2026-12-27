@@ -3,14 +3,11 @@
 # photos must NEVER reach GitHub (PROJECT_STATE RISK-06).
 # ============================================================
 
-# --- Data: ignore everything inside data/, keep only the empty folder markers
-data/**
-!data/**/
-!data/**/.gitkeep
+# --- Data: real records and photos live in /data on each machine, never in git
+/data/
 
 # --- Model artifacts (large, versioned by name, not by git)
-models/**
-!models/.gitkeep
+/models/
 *.pt
 *.pth
 *.onnx
@@ -49,9 +46,9 @@ exports/**/*.txt
 *.heif
 *.webp
 # Exception: charts/diagrams for slides (must NOT contain real plates or people)
-!docs/figures/**/*.png
+!docs/reports/figures/**/*.png
 # Task 9.12: dashboard mockups only (static HTML, demo data, each PNG < 1 MB)
-!docs/design/9.12/*.png
+!docs/archive/design/9.12/*.png
 
 # --- Spreadsheets with real service records
 *.xlsx

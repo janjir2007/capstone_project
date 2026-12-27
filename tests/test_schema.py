@@ -22,7 +22,7 @@ import pytest
 from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parent.parent
-SQL_DIR = ROOT / "src" / "data"
+SQL_DIR = ROOT / "backend" / "database"
 
 
 def database_url() -> str:

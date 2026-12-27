@@ -4,7 +4,7 @@
 # After= only ORDERS the jobs: if ocp-backup is still running, this one waits for it. There is
 # deliberately no Wants=/Requires= on ocp-backup (that would start a second backup).
 [Unit]
-Description=Oil change predictor: encrypted off-server copy (scripts/offsite_backup.sh)
+Description=Oil change predictor: encrypted off-server copy (deploy/scripts/offsite_backup.sh)
 After=ocp-backup.service network-online.target
 Wants=network-online.target
 
@@ -17,4 +17,4 @@ Environment=OFFSITE_KEEP_DAYS=30
 Environment=OFFSITE_MIN_KEEP=7
 Environment=MAX_LOCAL_AGE_H=3
 TimeoutStartSec=30min
-ExecStart=/root/oil-change-predictor/scripts/offsite_backup.sh
+ExecStart=/root/oil-change-predictor/deploy/scripts/offsite_backup.sh

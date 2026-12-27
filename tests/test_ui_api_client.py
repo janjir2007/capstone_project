@@ -1,4 +1,4 @@
-"""Tests for src/ui/api_client.py with a mocked network (httpx.MockTransport).
+"""Tests for frontend/api_client.py with a mocked network (httpx.MockTransport).
 
 Needs only httpx (already in requirements.txt), so it runs in CI.
 """
@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from src.ui import api_client
+from frontend import api_client
 
 
 @pytest.fixture

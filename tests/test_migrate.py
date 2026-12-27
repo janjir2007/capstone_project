@@ -1,4 +1,4 @@
-"""Tests for task 6.1: scripts/migrate.py (D-041, D-069) and migration 004 (name_mn for the last two
+"""Tests for task 6.1: backend/database/migrate.py (D-041, D-069) and migration 004 (name_mn for the last two
 destinations).
 
 Checks: files are found in version order; a fresh database gets 001–004 and a second run is a no-op;
@@ -20,11 +20,11 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from scripts import migrate as M
+from backend.database import migrate as M
 from tests.test_schema import database_url
 
 ROOT = Path(__file__).resolve().parent.parent
-SQL_DIR = ROOT / "src" / "data"
+SQL_DIR = ROOT / "backend" / "database"
 UP_004 = SQL_DIR / "migrations" / "004_destinations_name_mn_rest.up.sql"
 DOWN_004 = SQL_DIR / "migrations" / "004_destinations_name_mn_rest.down.sql"
 

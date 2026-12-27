@@ -1,4 +1,4 @@
-"""Tests for scripts/artlab_probe.py summaries (tasks 9.6a, 9.6b-1). No network: the fake Artlab
+"""Tests for backend/tools/artlab_probe.py summaries (tasks 9.6a, 9.6b-1). No network: the fake Artlab
 from tests/test_artlab_client.py stands in. Client safety tests live in test_artlab_client.py."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ import base64
 import json
 import urllib.parse
 
-from scripts.artlab_probe import bill_summary, field_summary, payment_type_label, run, token_lifetime
+from backend.tools.artlab_probe import bill_summary, field_summary, payment_type_label, run, token_lifetime
 from tests.test_artlab_client import BASE, FakeArtlab, make_client, synthetic_bill
 
 def test_only_post_ever_sent_is_login():
@@ -52,7 +52,7 @@ def test_token_lifetime_none_for_opaque_token():
 
 
 def test_text_shape_masks_every_letter_and_digit():
-    from scripts.artlab_probe import text_shape
+    from backend.tools.artlab_probe import text_shape
 
     assert text_shape("1234 УБА 9911-2233") == "9999 ААА 9999-9999"
     assert text_shape("Bat ӨҮ") == "aaa АА"
@@ -60,7 +60,7 @@ def test_text_shape_masks_every_letter_and_digit():
 
 
 def test_run_acc_txn_summarizes_without_values():
-    from scripts.artlab_probe import run_acc_txn
+    from backend.tools.artlab_probe import run_acc_txn
 
     summary = run_acc_txn(make_client(FakeArtlab()), ["127000000001"], "2026-06-01", "2026-06-30")
     assert summary["rows_path"] == ".value.rows" and summary["rows"] == 2
@@ -75,7 +75,7 @@ def test_run_acc_txn_summarizes_without_values():
 
 
 def test_find_rows_picks_largest_object_list():
-    from scripts.artlab_probe import find_rows
+    from backend.tools.artlab_probe import find_rows
 
     data = {"a": [{"x": 1}], "b": {"c": [{"y": 1}, {"y": 2}]}, "d": [1, 2, 3]}
     assert find_rows(data) == (".b.c", [{"y": 1}, {"y": 2}])
@@ -84,7 +84,7 @@ def test_find_rows_picks_largest_object_list():
 
 
 def test_shape_tree_keeps_structure_drops_values():
-    from scripts.artlab_probe import shape_tree
+    from backend.tools.artlab_probe import shape_tree
 
     assert shape_tree({"v": [{"name": "Бат", "n": 1}], "ok": True}) == {
         "v": [1, {"name": "str", "n": "int"}], "ok": "bool"}
@@ -98,8 +98,8 @@ from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
-import scripts.artlab_probe as probe_mod  # noqa: E402
-from src.artlab.client import ArtlabClient  # noqa: E402
+import backend.tools.artlab_probe as probe_mod  # noqa: E402
+from backend.artlab.client import ArtlabClient  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -314,7 +314,7 @@ def test_bad_arguments_stop_before_any_request(monkeypatch, tmp_path, arg):
 
 
 def test_server_script_saves_only_under_root_artlab_probe():
-    script = ROOT / "deploy" / "artlab_probe.sh"
+    script = ROOT / "deploy" / "scripts" / "artlab_probe.sh"
     text = script.read_text()
     assert script.stat().st_mode & 0o111  # executable
     subprocess.run(["bash", "-n", str(script)], check=True)
@@ -324,7 +324,7 @@ def test_server_script_saves_only_under_root_artlab_probe():
 
 
 def test_server_script_rejects_unknown_section():
-    result = subprocess.run(["bash", str(ROOT / "deploy" / "artlab_probe.sh"), "all"],
+    result = subprocess.run(["bash", str(ROOT / "deploy" / "scripts" / "artlab_probe.sh"), "all"],
                             capture_output=True, text=True)
     assert result.returncode == 2 and "usage" in result.stderr
 
@@ -334,9 +334,9 @@ def test_server_script_rejects_unknown_section():
 import os  # noqa: E402
 from datetime import date  # noqa: E402
 
-from scripts import probe_privacy_check as ppc  # noqa: E402
+from backend.tools import probe_privacy_check as ppc  # noqa: E402
 
-SCRIPT = ROOT / "deploy" / "artlab_probe.sh"
+SCRIPT = ROOT / "deploy" / "scripts" / "artlab_probe.sh"
 
 
 def _write(tmp_path, obj, name="out.json", ascii_only=False) -> Path:
@@ -377,7 +377,7 @@ def test_plate_check_crash_is_not_none_found(tmp_path, capsys, monkeypatch):
 
 
 def test_plate_check_source_has_no_raw_cyrillic():
-    text = (ROOT / "scripts" / "probe_privacy_check.py").read_text(encoding="utf-8")
+    text = (ROOT / "backend" / "tools" / "probe_privacy_check.py").read_text(encoding="utf-8")
     assert text.isascii()  # \u escapes only: nothing for a locale to mis-read
 
 
@@ -471,7 +471,7 @@ def test_month_windows_cross_year_and_leap_day():
 
 # ---------------------------------------------------------------- task 9.6c-2d: branches x types x status, invoices
 
-from src.artlab.client import NotAllowedError  # noqa: E402
+from backend.artlab.client import NotAllowedError  # noqa: E402
 
 BRANCHES = [{"id": 1, "code": "B1", "name": "Дорж салбар", "parentId": None},
             {"id": 2, "code": "B2", "name": "Батболд салбар", "parentId": 1}]

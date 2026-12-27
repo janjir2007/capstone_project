@@ -1,11 +1,11 @@
-"""Tests for src/common/features.py (Task 2.2). Small hand-made visits, no data files."""
+"""Tests for backend/common/features.py (Task 2.2). Small hand-made visits, no data files."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.common import features as F
-from src.data.generator import SEASON_BY_MONTH as GENERATOR_SEASONS
+from backend.common import features as F
+from ml.data_prep.generator import SEASON_BY_MONTH as GENERATOR_SEASONS
 
 ROUTES = {
     "Beijing": F.Route(route="mn_china", one_way_km=1330, km_per_day=500.0),

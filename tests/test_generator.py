@@ -1,4 +1,4 @@
-"""Tests for src/data/generator.py and src/data/synthetic_report.py (Task 1.3).
+"""Tests for ml/data_prep/generator.py and ml/data_prep/synthetic_report.py (Task 1.3).
 
 All data here is SYNTHETIC. Outputs go to pytest's tmp_path, never data/ or docs/.
 """
@@ -11,8 +11,8 @@ import pandas as pd
 import pytest
 import yaml
 
-from src.common.plates import normalize_plate
-from src.data.generator import (
+from backend.common.plates import normalize_plate
+from ml.data_prep.generator import (
     driving_days,
     generate,
     load_config,
@@ -22,9 +22,9 @@ from src.data.generator import (
     untagged_params,
     validate_config,
 )
-from src.data.synthetic_report import closeness_label, ks_statistic
+from ml.data_prep.synthetic_report import closeness_label, ks_statistic
 
-CONFIG = Path("configs/generator.yaml")
+CONFIG = Path("ml/configs/generator.yaml")
 TRUTH_COLUMNS = {"vehicle_id", "next_outcome", "days_to_next_change", "km_to_next_change",
                  "veh_speed_kmh", "veh_hours_per_day", "veh_late_prob"}
 

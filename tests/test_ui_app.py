@@ -5,7 +5,7 @@ httpx.MockTransport + FakeApi, a tiny in-memory imitation of the endpoints in
 docs/api_contract.md. No real API, no database, invented data only (RISK-06).
 
 Skipped when Streamlit is not installed (CI installs only requirements.txt;
-install requirements-ui.txt to run these).
+install frontend/requirements.txt to run these).
 """
 
 import json
@@ -20,9 +20,9 @@ import pytest
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from src.ui import api_client, common, logic  # noqa: E402
+from frontend import api_client, common, logic  # noqa: E402
 
-APP = str(Path(__file__).resolve().parent.parent / "src" / "ui" / "app.py")
+APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
 TODAY = "2026-10-12"
 
 DESTINATIONS = [
@@ -517,7 +517,7 @@ def phone(monkeypatch):
     """Fake plate camera (task 8.4). The browser part cannot run in AppTest, so the record
     screen's camera() / gallery_button() are replaced: shoot(at, ...) makes the NEXT run get one
     photo, exactly like the component's one-shot trigger value."""
-    from src.ui import native_camera
+    from frontend import native_camera
     pending: dict[str, native_camera.CapturedPhoto] = {}
 
     def mount(source: str):
@@ -1254,7 +1254,7 @@ def test_home_dashboard_button(fake_api) -> None:
 def test_css_stops_iphone_tap_zoom() -> None:
     """8.1: fields are 16 px (iOS zooms on focus below 16 px) and tap targets have
     touch-action: manipulation; pinch zoom is never switched off."""
-    from src.ui import common
+    from frontend import common
     css = common.CSS
     assert ".stApp input, .stApp textarea, .stApp select, [data-baseweb=\"select\"] > div {font-size: 16px !important;}" in css
     assert ".stApp button, .stApp a" in css and "touch-action: manipulation;" in css
@@ -1545,7 +1545,7 @@ def test_dashboard_writes_nothing(fake_api) -> None:
 
 def test_wide_layout_only_on_dashboard(fake_api) -> None:
     """9.1: the dashboard uses the full width (≥ 768 px since 9.12); every other screen keeps the 480 px column."""
-    from src.ui import common
+    from frontend import common
     assert ".block-container {padding: 12px 20px 40px !important; max-width: 480px;}" in common.CSS
     at = run_app(DASHBOARD)
     assert "@media (min-width: 768px)" in html_blocks(at) and "max-width: 1360px" in html_blocks(at)
@@ -1603,7 +1603,7 @@ def test_dashboard_excel_has_filtered_list(fake_api, monkeypatch) -> None:
     """«Excel татах»: one row per service of the filtered trucks + a line saying which filters were used."""
     import io
     from openpyxl import load_workbook
-    from src.ui import export
+    from frontend import export
     made: list[bytes] = []
     real = export.search_workbook
 
@@ -2056,7 +2056,7 @@ def test_dashboard_excel_has_price_and_status_but_no_list_phone(fake_api) -> Non
 
     import openpyxl
 
-    from src.ui import export
+    from frontend import export
     seed_two(fake_api)
     fake_api._add_service(1, {"service_date": "2026-10-01", "odometer_km": 215000, "oil_grade": "10W-40",
                               "liters": 32.0})
@@ -2164,7 +2164,7 @@ def test_dashboard_history_below_the_list_and_scrolled_to_once(fake_api) -> None
 
 
 def test_dashboard_segment_named_in_excel_line(fake_api, monkeypatch) -> None:
-    from src.ui import export
+    from frontend import export
     seen = []
     monkeypatch.setattr(export, "search_workbook", lambda vehicles, today, line: seen.append(line) or b"x")
     seed_two(fake_api)

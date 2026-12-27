@@ -1,11 +1,11 @@
-"""Tests for src/cv/plate_letters.py (task 3.4). All tasks and plates are FAKE."""
+"""Tests for ml/vision/plate_letters.py (task 3.4). All tasks and plates are FAKE."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from src.cv.plate_letters import letter_report, main, plate_texts
+from ml.vision.plate_letters import letter_report, main, plate_texts
 
 
 def fake_task(tid: int, boxes: list[tuple[str, str | None]]) -> dict:

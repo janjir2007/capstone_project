@@ -1,11 +1,11 @@
-"""Tests for src/cv/ls_import.py. FAKE tasks and detections only; no Label Studio server needed."""
+"""Tests for ml/vision/ls_import.py. FAKE tasks and detections only; no Label Studio server needed."""
 
 from __future__ import annotations
 
 import pytest
 
-from src.cv.ls_export import boxes_from_task
-from src.cv.ls_import import LabelStudio, build_result, is_untouched, plan_import, to_percent_box
+from ml.vision.ls_export import boxes_from_task
+from ml.vision.ls_import import LabelStudio, build_result, is_untouched, plan_import, to_percent_box
 
 MODEL = "oim-test"
 

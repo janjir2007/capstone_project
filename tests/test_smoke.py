@@ -12,15 +12,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_DIRS = [
-    "data",
-    "src/common",
-    "src/data",
-    "src/ml",
-    "src/cv",
-    "src/api",
-    "src/ui",  # Streamlit frontend; the empty frontend/ placeholder was removed (D-056)
-    "notebooks",
-    "models",
+    "backend/api",
+    "backend/artlab",
+    "backend/common",
+    "backend/database",
+    "frontend/views",
+    "ml/configs",
+    "ml/data_prep",
+    "ml/training",
+    "ml/vision",
+    "deploy/scripts",
     "tests",
     "docs",
 ]

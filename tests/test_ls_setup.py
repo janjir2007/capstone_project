@@ -1,4 +1,4 @@
-"""Tests for src/cv/ls_setup.py with a fake Label Studio client (no server, no photos)."""
+"""Tests for ml/vision/ls_setup.py with a fake Label Studio client (no server, no photos)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from src.cv.ls_setup import PHOTO_REGEX, setup_project, storage_payload, title_taken
+from ml.vision.ls_setup import PHOTO_REGEX, setup_project, storage_payload, title_taken
 
 
 class FakeLS:

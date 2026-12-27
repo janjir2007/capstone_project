@@ -1,4 +1,4 @@
-"""Tests for task 1.6: src/data/external_api.py (OSRM road km, cache, skip rules).
+"""Tests for task 1.6: ml/data_prep/external_api.py (OSRM road km, cache, skip rules).
 
 The API is NEVER called: every test passes a fake ``fetch`` that returns a
 saved-style OSRM answer and counts its calls.
@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.data import external_api as X
+from ml.data_prep import external_api as X
 
-CONFIG = Path("configs/routes_1_6.yaml")
+CONFIG = Path("ml/configs/routes_1_6.yaml")
 POINTS = {"a": X.Point(106.9, 47.9), "b": X.Point(106.5, 50.3), "c": X.Point(107.6, 51.8)}
 ROUTE = {"name": "Ulan-Ude (test)", "name_mn": "Улаан-Үд", "route_category": "mn_russia",
          "start": "a", "crossing": "b", "destination": "c"}
@@ -126,7 +126,7 @@ def test_config_routes_use_known_points_and_categories() -> None:
 
 def test_config_resolves_with_fake_fetch_one_call_per_route() -> None:
     cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
-    cleaning = yaml.safe_load(Path("configs/cleaning.yaml").read_text(encoding="utf-8"))["destinations"]
+    cleaning = yaml.safe_load(Path("ml/configs/cleaning.yaml").read_text(encoding="utf-8"))["destinations"]
     fetch = FakeFetch(ok_answer(500_000))
     results = X.resolve_routes(cfg, cleaning, {}, fetch)
     assert [r.status for r in results] == ["ok"] * 4  # none of Ari's 4 is an existing destination
@@ -134,10 +134,10 @@ def test_config_resolves_with_fake_fetch_one_call_per_route() -> None:
 
 
 def test_generator_and_migration_use_the_config_routes() -> None:
-    """configs/generator.yaml and migration 005 carry the same name, km and OSRM link."""
+    """ml/configs/generator.yaml and migration 005 carry the same name, km and OSRM link."""
     cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
-    gen = {d["name"]: d for d in yaml.safe_load(Path("configs/generator.yaml").read_text(encoding="utf-8"))["destinations"]}
-    sql = Path("src/data/migrations/005_destinations_cross_border.up.sql").read_text(encoding="utf-8")
+    gen = {d["name"]: d for d in yaml.safe_load(Path("ml/configs/generator.yaml").read_text(encoding="utf-8"))["destinations"]}
+    sql = Path("backend/database/migrations/005_destinations_cross_border.up.sql").read_text(encoding="utf-8")
     points = {k: X.Point(p["lon"], p["lat"]) for k, p in cfg["points"].items()}
     for r in cfg["routes"]:
         url = X.osrm_url(points[r[k]] for k in ("start", "crossing", "destination"))

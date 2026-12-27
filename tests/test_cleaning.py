@@ -1,4 +1,4 @@
-"""Tests for src/data/cleaning.py and src/data/cleaning_report.py (Task 1.4).
+"""Tests for ml/data_prep/cleaning.py and ml/data_prep/cleaning_report.py (Task 1.4).
 
 All data here is FAKE or synthetic; files go to pytest's tmp_path.
 """
@@ -11,8 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import src.data.cleaning as cleaning
-from src.data.cleaning import (
+import ml.data_prep.cleaning as cleaning
+from ml.data_prep.cleaning import (
     INPUT_COLUMNS,
     alias_table,
     clean_records,
@@ -21,11 +21,11 @@ from src.data.cleaning import (
     match_destination,
     text_key,
 )
-from src.data.cleaning_report import score_rules
-from src.data.generator import generate, write_outputs
-from src.data.generator import load_config as load_generator_config
+from ml.data_prep.cleaning_report import score_rules
+from ml.data_prep.generator import generate, write_outputs
+from ml.data_prep.generator import load_config as load_generator_config
 
-CONFIG = Path("configs/cleaning.yaml")
+CONFIG = Path("ml/configs/cleaning.yaml")
 
 
 @pytest.fixture(scope="module")
@@ -57,7 +57,7 @@ def test_cleaning_never_touches_truth() -> None:
 
 
 def test_aliases_are_not_copied_from_generator(cfg: dict) -> None:
-    gen = load_generator_config(Path("configs/generator.yaml"))["destination_variants"]
+    gen = load_generator_config(Path("ml/configs/generator.yaml"))["destination_variants"]
     generator_spellings = {v for k, vs in gen.items() if k != "tag" for v in vs}
     own = {a for d in cfg["destinations"] for a in d["aliases"]}
     # Mongolian names and official short names may overlap; Latin noise spellings must not.
@@ -175,7 +175,7 @@ def test_find_outliers_no_readings() -> None:
 @pytest.fixture(scope="module")
 def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Small synthetic run (150 vehicles) written to a temp folder."""
-    gen_cfg = copy.deepcopy(load_generator_config(Path("configs/generator.yaml")))
+    gen_cfg = copy.deepcopy(load_generator_config(Path("ml/configs/generator.yaml")))
     gen_cfg["fleet"]["n_vehicles"]["value"] = 150
     out = tmp_path_factory.mktemp("synthetic")
     write_outputs(*generate(gen_cfg), out)

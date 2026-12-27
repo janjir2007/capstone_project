@@ -1,8 +1,8 @@
 # Data Dictionary — Oil Change Predictor
 
 - **Version:** 0.8 (Task 9.16b-2) · **Owner:** Data Engineer · **Date:** 2026-11-11
-- **Schema file:** [`src/data/schema.sql`](../src/data/schema.sql) (PostgreSQL 16)
-  + migrations in [`src/data/migrations/`](../src/data/migrations/) (§8)
+- **Schema file:** [`backend/database/schema.sql`](../backend/database/schema.sql) (PostgreSQL 16)
+  + migrations in [`backend/database/migrations/`](../backend/database/migrations/) (§8)
 - **This file is a contract.** Backend (SQLAlchemy models), ML (features) and
   Frontend (forms) build on these names. Changes are logged in §7.
 
@@ -106,7 +106,7 @@ erDiagram
 | `company_id` | BIGINT | no | — | FK → `companies.id` | app / real / synthetic |
 | `identifier_type` | TEXT | no | — | `plate` or `fleet_no` (D-005) | app |
 | `identifier` | TEXT | no | as confirmed by the oil changer, e.g. `1234 УБА`, `HT-12` | not blank. For `fleet_no`: unique within the company | app (from OCR + confirmation) / real / synthetic |
-| `plate_normalized` | TEXT | yes | 4 digits + Cyrillic letters, no spaces, e.g. `1234УБА` | **required when `plate`, must be NULL when `fleet_no`**. Unique. Produced ONLY by `src/common/plates.py`. No format CHECK yet (open question 7) | system |
+| `plate_normalized` | TEXT | yes | 4 digits + Cyrillic letters, no spaces, e.g. `1234УБА` | **required when `plate`, must be NULL when `fleet_no`**. Unique. Produced ONLY by `backend/common/plates.py`. No format CHECK yet (open question 7) | system |
 | `vehicle_model` | TEXT | yes | free text, e.g. `Howo A7` | no fixed list yet | app / real / synthetic |
 | `created_at` | TIMESTAMPTZ | no | Asia/Ulaanbaatar | default `now()` | system |
 
@@ -134,13 +134,13 @@ erDiagram
 | `price_mnt` | INTEGER | yes | MNT | ≥ 0 (CHECK). «Нийт үнэ (₮)», optional on the form; NULL = no price. 0 = nothing owed (status «Төлсөн»). *Migration 013* | user |
 | `paid_at` | TIMESTAMPTZ | yes | | When «Төлсөн» was pressed; «Буцаах» clears it. *Migration 013* | API |
 | `marked_unpaid_at` | TIMESTAMPTZ | yes | | When «Авлага» was pressed. *Migration 013* | API |
-| `payment_tracked` | BOOLEAN | no | | false = saved before migration 013 (no payment status); default true for every new row. The status (paid / unpaid / pending) is NOT stored: the API computes it when read (`src/api/payments.py`, `PAYMENT_DUE_HOURS`). *Migration 013* | DB default |
+| `payment_tracked` | BOOLEAN | no | | false = saved before migration 013 (no payment status); default true for every new row. The status (paid / unpaid / pending) is NOT stored: the API computes it when read (`backend/api/payments.py`, `PAYMENT_DUE_HOURS`). *Migration 013* | DB default |
 
 Driver + phone are stored here, not on the vehicle, because drivers change between trips (D-004).
 
 ### 2.3b `destinations` — where a truck goes after its oil change (migrations 001 + 002, D-033, D-035, D-040)
 
-Reference list behind the "heading next" question. Seed rows = [`docs/synthetic_rules.md`](synthetic_rules.md) §1;
+Reference list behind the "heading next" question. Seed rows = [`docs/reports/synthetic_rules.md`](reports/synthetic_rules.md) §1;
 values marked TO FILL there are NULL here until Ari fills them (then a new migration / UPDATE).
 
 | Column | Type | Null | Unit / format | Allowed values / rule | Source |
@@ -210,7 +210,7 @@ The due list itself is computed by the API (`GET /reminders/due`), not stored. U
 
 ### 2.7 `odometer_readings` — one meter value of a truck on one day (migration 010, task 9.14a)
 
-One timeline per truck for its km/day (`src/api/pace.py`). A service writes its own odometer here
+One timeline per truck for its km/day (`backend/api/pace.py`). A service writes its own odometer here
 (`source = service`, one per service); a driver's reply typed in by the oil changer is `manual`
 (`POST /vehicles/{id}/readings`); `messenger` is for later. No personal data.
 
@@ -259,7 +259,7 @@ One row per vehicle with ≥ 1 service.
 
 ### `vehicle_segments(as_of DATE = CURRENT_DATE, grace_days INTEGER = 7)` (function) — DEPRECATED
 > **Deprecated (task 9.5c).** Not used by the API or the UI: segments come from
-> `src/api/reminders.segment_of` (at_risk = `AT_RISK_DAYS`, default 150, days since the latest
+> `backend/api/reminders.segment_of` (at_risk = `AT_RISK_DAYS`, default 150, days since the latest
 > service). This function still uses the old D-007 rule (stored predictions + 7 days) and is kept
 > only so `schema.sql` and its own tests (`tests/test_schema.py`, `example_queries.sql`) keep
 > working. Do not use it for new code.
@@ -312,9 +312,9 @@ Segment rules (checked top to bottom, first match wins):
 > 150+ days): on 2026-09-30 vehicle 4 is `new`, not `at_risk` (143 days), so `GET /stats/segments`
 > = new 2 · returning 3 · loyal 1 · at_risk 0 (`tests/test_api_data.py`).
 
-[`src/data/sample_data.sql`](../src/data/sample_data.sql): 4 companies, 6 vehicles,
+[`backend/database/sample_data.sql`](../backend/database/sample_data.sql): 4 companies, 6 vehicles,
 11 service records, 4 predictions, 2 reminders. **All synthetic**, with phones in
-the made-up block 99110001–99110008. Queries: [`src/data/example_queries.sql`](../src/data/example_queries.sql).
+the made-up block 99110001–99110008. Queries: [`backend/database/example_queries.sql`](../backend/database/example_queries.sql).
 Checked automatically by `tests/test_schema.py`.
 
 | Query | Input | Expected result |
@@ -339,8 +339,8 @@ databases use synthetic rows only.
 | 0.1 | 2026-09-30 | First version (Task 1.1) |
 | 0.2 | 2026-10-06 | Task 1.1b, migration 001: new table `destinations`; `service_records.destination_id`, `destination_raw` (nullable) |
 | 0.3 | 2026-10-12 | Task 4.4, migration 003: new table `reminders_sent`. Segments in the API use the served prediction for `at_risk` (same D-007 rule as `vehicle_segments`) |
-| 0.4 | 2026-10-12 | Task 1.1c, migration 002: `destinations.name_mn` (Mongolian label, 5 road destinations filled). Demo database: `src/data/seed_demo.py`, [`demo_data.md`](demo_data.md) |
-| 0.5 | 2026-10-17 | Task 6.1, migration 004: `name_mn` for `Ulaanbaatar city (local work)` (`Улаанбаатар хот`) and `Other / several / unknown` (`Бусад`). New bookkeeping table `schema_migrations` + runner `scripts/migrate.py` (§8) |
+| 0.4 | 2026-10-12 | Task 1.1c, migration 002: `destinations.name_mn` (Mongolian label, 5 road destinations filled). Demo database: `backend/database/seed_demo.py`, [`demo_data.md`](guides/demo_data.md) |
+| 0.5 | 2026-10-17 | Task 6.1, migration 004: `name_mn` for `Ulaanbaatar city (local work)` (`Улаанбаатар хот`) and `Other / several / unknown` (`Бусад`). New bookkeeping table `schema_migrations` + runner `backend/database/migrate.py` (§8) |
 | 0.6 | 2026-11-02 | Task 9.5c, migration 007: `reminders_sent.stage` `'single'`, new column `channel`; §2.6 updated for 006 + 007. API `at_risk` = `AT_RISK_DAYS` (150)+ days (§5 lists the SQL function `vehicle_segments()`, D-007, now marked deprecated in §3 / §5) |
 | 0.7 | 2026-11-04 | Task 9.14a, migration 010: `service_records.interval_km` + `target_km` (stored, was computed when shown); new tables `odometer_readings` (§2.7) and `km_checks` (§2.8); `reminders_sent.send_on` follows the km/day reminder day |
 | 0.8 | 2026-11-11 | Task 9.16b-2, migration 013: `service_records.price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked` (manual payment; status computed by the API) |
@@ -348,10 +348,10 @@ databases use synthetic rows only.
 ## 8. Migrations
 
 `schema.sql` = the base schema (Task 1.1). Every later change is a numbered pair in
-[`src/data/migrations/`](../src/data/migrations/): `NNN_name.up.sql` (apply) and
+[`backend/database/migrations/`](../backend/database/migrations/): `NNN_name.up.sql` (apply) and
 `NNN_name.down.sql` (undo). Files contain no BEGIN/COMMIT: the runner provides the transaction.
 
-**Runner (task 6.1, D-041, D-069):** `python -m scripts.migrate` applies EVERY up file whose
+**Runner (task 6.1, D-041, D-069):** `python -m backend.database.migrate` applies EVERY up file whose
 version is not in `schema_migrations(version, name, applied_at)` — also a gap below the highest
 version — oldest first, each in its own transaction together with its `schema_migrations` row.
 A second run changes nothing. `--dry-run` lists what would run. A database migrated by hand
@@ -367,15 +367,15 @@ A second run changes nothing. `--dry-run` lists what would run. A database migra
 | 007 | `007_single_reminder.up.sql` / `.down.sql` | Task 9.5c (D-119): `stage` may be `'single'` (one reminder per service; UNIQUE (`service_id`, `stage`) kept); new column `channel` TEXT NOT NULL DEFAULT `'manual'` CHECK (`'manual'`, `'sms'`). No existing row changed (old 1m/2m/3m rows count as sent in the API). Down turns `'single'` into `'3m'` (no row deleted) and drops `channel`. Tested by `tests/test_reminders.py` |
 | 004 | `004_destinations_name_mn_rest.up.sql` / `.down.sql` | `name_mn` for UB city + Other (task 6.1); stops if one is missing. Tested by `tests/test_migrate.py` |
 | 005 | `005_destinations_cross_border.up.sql` / `.down.sql` | 4 cross-border destinations (task 1.6, D-081). Tested by `tests/test_migration_005.py` |
-| 010 | `010_km_readings.up.sql` / `.down.sql` | Task 9.14a: `service_records.interval_km` + `target_km` (CHECK both or none, target = odometer + interval; backfill 15000 for every service with an odometer); new tables `odometer_readings` (backfill: one `service` reading per service, flagged by the same rules as `src/api/pace.py` against the service before it) and `km_checks`. Down drops both tables and both columns. Tested by `tests/test_migration_010.py` (up → down → up, backfill = Python rule, constraints) |
+| 010 | `010_km_readings.up.sql` / `.down.sql` | Task 9.14a: `service_records.interval_km` + `target_km` (CHECK both or none, target = odometer + interval; backfill 15000 for every service with an odometer); new tables `odometer_readings` (backfill: one `service` reading per service, flagged by the same rules as `backend/api/pace.py` against the service before it) and `km_checks`. Down drops both tables and both columns. Tested by `tests/test_migration_010.py` (up → down → up, backfill = Python rule, constraints) |
 | 013 | `013_service_payment.up.sql` / `.down.sql` | Task 9.16b: `service_records.price_mnt` (CHECK ≥ 0), `paid_at`, `marked_unpaid_at`, `payment_tracked` (existing rows false, new rows true) + partial index `service_records_not_paid_idx`. Down drops them (prices and clicks lost). Tested by `tests/test_migration_013.py` (up → down → up, old rows untracked, CHECK) |
 
 - **New dev DB** (`docker compose down -v && docker compose up -d db`): docker-compose runs
   only `schema.sql` (same as production, task 7.2); then
-  `POSTGRES_PASSWORD=oil_dev_password .venv/bin/python -m scripts.migrate` applies and records 001+.
+  `POSTGRES_PASSWORD=oil_dev_password .venv/bin/python -m backend.database.migrate` applies and records 001+.
   A dev volume made before task 7.2 has the migrations without `schema_migrations` rows:
   `--mark-applied` the versions it has (or `docker compose down -v` and start over).
-- **Existing dev DB**: `--mark-applied` the versions it already has, then `python -m scripts.migrate`;
+- **Existing dev DB**: `--mark-applied` the versions it already has, then `python -m backend.database.migrate`;
   or run a single file by hand
   ```bash
   docker compose exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1 -f /sql/migrations/001_destinations.up.sql

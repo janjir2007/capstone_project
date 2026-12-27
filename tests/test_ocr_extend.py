@@ -1,11 +1,11 @@
-"""Tests for src/cv/ocr_extend.py (Task 3.6). All plates and files are FAKE."""
+"""Tests for ml/vision/ocr_extend.py (Task 3.6). All plates and files are FAKE."""
 
 from pathlib import Path
 
 import pytest
 
-from src.cv.ls_export import PlateBox
-from src.cv.ocr_extend import (
+from ml.vision.ls_export import PlateBox
+from ml.vision.ocr_extend import (
     MIN_EXTRA_EXACT,
     check_no_truck_in_two_splits,
     dedupe,

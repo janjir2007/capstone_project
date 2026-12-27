@@ -16,8 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 
-from src.api.config import DEFAULT_UNPAID_LOOKBACK_DAYS, ConfigError, unpaid_lookback_days
-from src.artlab.sync import SyncConfig
+from backend.api.config import DEFAULT_UNPAID_LOOKBACK_DAYS, ConfigError, unpaid_lookback_days
+from backend.artlab.sync import SyncConfig
 from tests.test_api_data import client, pg  # noqa: F401  (fixtures)
 
 BIG_ID = 104400000000000001  # Artlab ids exceed 2^53 (notes §8c)

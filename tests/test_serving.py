@@ -24,23 +24,23 @@ from sqlalchemy import Connection, create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api import prediction as P
-from src.api.clock import get_today
-from src.api.db import get_session
-from src.api.main import create_app
-from src.api.routers import plates as plates_router
-from src.common.features import FEATURE_COLUMNS, Route, build_features
-from src.common.plates import PlateReading
-from src.cv import plate_reader as R
-from src.data.generator import load_config as load_generator_config
-from src.ml.dataset import TARGET, route_table
-from src.ml.export_serving import route_params
+from backend.api import prediction as P
+from backend.api.clock import get_today
+from backend.api.db import get_session
+from backend.api.main import create_app
+from backend.api.routers import plates as plates_router
+from backend.common.features import FEATURE_COLUMNS, Route, build_features
+from backend.common.plates import PlateReading
+from ml.vision import plate_reader as R
+from ml.data_prep.generator import load_config as load_generator_config
+from ml.training.dataset import TARGET, route_table
+from ml.training.export_serving import route_params
 from tests.test_api_data import pg  # noqa: F401  (Postgres fixture: schema + migration 001 + sample data)
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_MODELS = ROOT / "models"
 TODAY = date(2026, 10, 12)
-GEN_CFG = load_generator_config(ROOT / "configs/generator.yaml")
+GEN_CFG = load_generator_config(ROOT / "ml/configs/generator.yaml")
 
 
 # ==========================================================================
@@ -50,7 +50,7 @@ GEN_CFG = load_generator_config(ROOT / "configs/generator.yaml")
 @pytest.fixture(scope="module")
 def model_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Ridge fitted on fake visits + serving_params.json with the REAL route table."""
-    from src.ml import train as T
+    from ml.training import train as T
     from tests.test_ml_train import fake_train
 
     folder = tmp_path_factory.mktemp("models")
@@ -152,7 +152,7 @@ def test_range_per_method_around_the_prediction(model_dir: Path, tmp_path: Path)
 
 @pytest.mark.parametrize("days_left", [-30, -1, 0, 1, 13, 14, 15, 90])
 def test_status_matches_evaluation_rule(days_left: int) -> None:
-    from src.ml.evaluate import status_of
+    from ml.training.evaluate import status_of
 
     assert P.status_of(days_left) == str(status_of([days_left], P.DUE_SOON_DAYS)[0])
 
@@ -237,9 +237,9 @@ CNN_PARITY = """
 import json, sys
 from pathlib import Path
 import numpy as np, torch
-from src.cv import char_cnn as C
-from src.cv import plate_reader as R
-from src.cv.export_onnx import export_char_cnn
+from ml.vision import char_cnn as C
+from ml.vision import plate_reader as R
+from ml.vision.export_onnx import export_char_cnn
 tmp = Path(sys.argv[1])
 torch.manual_seed(0)
 C.save(C.CharCNN().eval(), tmp / "cnn.pt")
@@ -269,12 +269,12 @@ def test_char_cnn_onnx_matches_torch(tmp_path: Path) -> None:
 
 needs_real_onnx = pytest.mark.skipif(not (REAL_MODELS / R.DETECTOR_FILE).exists()
                                      or not (REAL_MODELS / R.RECOGNIZER_FILE).exists(),
-                                     reason="exported ONNX files missing (python -m src.cv.export_onnx)")
+                                     reason="exported ONNX files missing (python -m ml.vision.export_onnx)")
 
 
 @needs_real_onnx
 def test_real_recognizer_on_synthetic_photo() -> None:
-    from src.cv.export_onnx import synthetic_photo
+    from ml.vision.export_onnx import synthetic_photo
 
     ok, jpg = cv2.imencode(".jpg", synthetic_photo()[..., ::-1])
     result = R.PlateRecognizer(REAL_MODELS).recognize_bytes(jpg.tobytes())
@@ -402,7 +402,7 @@ def write_version(model_dir: Path, info: dict[str, object], onnx_bytes: bytes = 
 
 
 def test_served_threshold_defaults_without_version_file_or_key(tmp_path: Path) -> None:
-    from src.common.plates import DEFAULT_CONFIDENCE_THRESHOLD
+    from backend.common.plates import DEFAULT_CONFIDENCE_THRESHOLD
 
     assert R.served_threshold(tmp_path) == DEFAULT_CONFIDENCE_THRESHOLD
     write_version(tmp_path, {"served": "v1"})  # file written before 3.6b

@@ -3,8 +3,8 @@
 #
 #   cp .env.prod.example .env      # then fill in real values (never committed)
 #   docker compose -f docker-compose.prod.yml build
-#   docker compose -f docker-compose.prod.yml run --rm api python -m scripts.migrate
-#   docker compose -f docker-compose.prod.yml run --rm api python -m src.data.seed_demo --as-of 2026-10-20
+#   docker compose -f docker-compose.prod.yml run --rm api python -m backend.database.migrate
+#   docker compose -f docker-compose.prod.yml run --rm api python -m backend.database.seed_demo --as-of 2026-10-20
 #   docker compose -f docker-compose.prod.yml up -d
 #
 # Differences from docker-compose.yml (local dev):
@@ -12,7 +12,7 @@
 #   compose network: the API is not public (D-061), the UI is behind HTTPS.
 # - No default passwords: compose refuses to start if a required value is missing in .env.
 # - The db container runs ONLY schema.sql on a fresh volume; migrations 001+ are applied by
-#   scripts/migrate.py, which records them in schema_migrations (D-041, D-069).
+#   backend/database/migrate.py, which records them in schema_migrations (D-041, D-069).
 # - Own project name -> own volumes and network, never mixed with the dev database.
 
 name: ocp-prod
@@ -36,8 +36,8 @@ services:
       PGTZ: Asia/Ulaanbaatar
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Runs ONCE, when the volume is empty. Migrations come from scripts/migrate.py.
-      - ./src/data/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      # Runs ONCE, when the volume is empty. Migrations come from backend/database/migrate.py.
+      - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -47,7 +47,9 @@ services:
     logging: *logging
 
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     image: ocp-api:prod
     environment:
       APP_ENV: prod
@@ -131,10 +133,10 @@ services:
     logging: *logging
 
   ui:
-    # Values from docs/ui_run.md §3 (task T5).
+    # Values from docs/guides/ui_run.md §3 (task T5).
     build:
       context: .
-      dockerfile: src/ui/Dockerfile
+      dockerfile: frontend/Dockerfile
     image: ocp-ui:prod
     environment:
       API_URL: http://api:8000   # login is checked by the API (/auth/check), no password here

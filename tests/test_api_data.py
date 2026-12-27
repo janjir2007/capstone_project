@@ -30,16 +30,16 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api.clock import get_today
-from src.api.config import DEFAULT_OIL_INTERVAL_KM, ConfigError, oil_interval_km, to_sqlalchemy_url
-from src.api.db import create_db_engine, database_is_up, get_session
-from src.api.main import create_app
-from src.api.matching import clean_company_name, company_key, fleet_no_key, phone_part_key, search_matches
-from src.api.routers.vehicles import usual_liters
-from src.api.schemas import ServiceCreate, ServiceOut, normalize_phone
+from backend.api.clock import get_today
+from backend.api.config import DEFAULT_OIL_INTERVAL_KM, ConfigError, oil_interval_km, to_sqlalchemy_url
+from backend.api.db import create_db_engine, database_is_up, get_session
+from backend.api.main import create_app
+from backend.api.matching import clean_company_name, company_key, fleet_no_key, phone_part_key, search_matches
+from backend.api.routers.vehicles import usual_liters
+from backend.api.schemas import ServiceCreate, ServiceOut, normalize_phone
 from tests.test_schema import database_url
 
-SQL_DIR = Path(__file__).resolve().parent.parent / "src" / "data"
+SQL_DIR = Path(__file__).resolve().parent.parent / "backend" / "database"
 SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002_destinations_name_mn.up.sql",
              "migrations/003_reminders_sent.up.sql", "migrations/004_destinations_name_mn_rest.up.sql",
              "migrations/005_destinations_cross_border.up.sql",

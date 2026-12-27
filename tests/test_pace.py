@@ -1,4 +1,4 @@
-"""Tests for task 9.14a: the km/day engine (src/api/pace.py). Pure: no database, made-up numbers."""
+"""Tests for task 9.14a: the km/day engine (backend/api/pace.py). Pure: no database, made-up numbers."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from src.api.config import ReminderRules
-from src.api.pace import (MAX_KM_PER_DAY, MIN_KM_PER_DAY, NO_PACE, Reading, flag_of, new_reading_flag, next_due,
+from backend.api.config import ReminderRules
+from backend.api.pace import (MAX_KM_PER_DAY, MIN_KM_PER_DAY, NO_PACE, Reading, flag_of, new_reading_flag, next_due,
                           pace_of, rate, schedule)
 
 RULES = ReminderRules(reminder_days=75, at_risk_days=150, lead_days=5, km_check_days=34)
