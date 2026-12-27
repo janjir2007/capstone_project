@@ -17,7 +17,7 @@ the oil changer; `POST /services` checks the km again, so no client can skip it.
 - Only synthetic plates and phones in code, tests and docs (the GitHub repo is public).
 - Do not change `PLATE_LETTERS`: `ml/vision/char_cnn.py` builds the trained model's 31 classes from it.
 - Plate normalization stays only in `backend/common/plates.py`; `clean_plate` calls it.
-- A price is never multiplied without a tap.
+- Price rule: replaced on 2026-12-27, see the last section.
 - Constants: `MAX_REAL_KM = 3_000_000`, `LOW_PRICE_MNT = 100_000`, `TYPED_LETTERS = PLATE_LETTERS | {З, И, Л, Я}`.
 - Mongolian texts exactly as in the spec. No live server, no live database, no `.env`.
 
@@ -121,7 +121,19 @@ Code as in the spec, plus `same_day`: an equal km is allowed when the previous s
 
 ## Added by Ari before the commit (2026-12-27)
 
-- The same price question on «Үнэ засах» / «Үнэ оруулах» (truck card and dashboard: one shared panel).
 - Same plate, same day: «Энэ машиныг өнөөдөр аль хэдийн бүртгэсэн. Энэ хоёр дахь үйлчилгээ юу?». Saved only
   after «Тийм, хоёр дахь үйлчилгээ», and the form is read again, so an edit made meanwhile is not lost.
 - The pull request stays unmerged until task 2 is ready.
+
+## New price rule (Ari, 2026-12-27; replaces every price rule above)
+
+TOTAL service price only: new service, «Үнэ оруулах», «Үнэ засах» (truck card and dashboard share one panel).
+
+- 1-9 999 -> x 1 000 without asking (555 -> 555 000, 1224 -> 1 224 000). 0 stays 0, empty stays empty.
+- 10 000-99 999 -> kept, asked first: «Үнэ 85 000₮ зөв үү?». 100 000 and more -> kept.
+- The full amount is shown large before saving.
+- Converted once, in the form (`frontend/logic.py` `service_total`). A stored price nobody edited is never
+  converted again. The API stores what it gets.
+- Not for unit prices (per litre, per pack, filters) in task 7.
+- Found on the way: a «Хадгалах» right after the last key, with the field still focused, saved no price.
+  Both price fields now send their value 0.1 s after the last key.

@@ -2,7 +2,7 @@
 
 import pytest
 
-from backend.common.input_checks import TYPED_LETTERS, clean_plate, odometer_problem, price_suggestion
+from backend.common.input_checks import TYPED_LETTERS, clean_plate, odometer_problem
 from backend.common.plates import PLATE_LETTERS
 
 
@@ -28,14 +28,6 @@ def test_km_against_the_previous_one(km: int, same_day: bool, refused: bool) -> 
     assert (problem is not None) == refused
     if refused:
         assert "Өмнөх км 200 000 байсан" in problem
-
-
-@pytest.mark.parametrize(("price", "expected"), [
-    (1224, 1_224_000), (100, 100_000), (10_000, 10_000_000),
-    (None, None), (0, None), (99, None), (10_001, None), (85_000, None), (100_000, None), (1_224_000, None),
-])
-def test_price_suggestion(price: int | None, expected: int | None) -> None:
-    assert price_suggestion(price) == expected
 
 
 @pytest.mark.parametrize(("raw", "expected"), [

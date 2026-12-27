@@ -736,7 +736,8 @@ def render_history(history: list[dict]) -> None:
 PAY_MSG = "pay_msg"      # (where, level, text): shown once in that block
 PAY_UNDO = "pay_undo"    # service id whose «Буцаах» waits for «Тийм»
 PAY_EDIT = "pay_edit"    # service id whose price field is open
-PAY_ASK = "pay_ask"      # the open «… гэж бичих гэсэн үү?» of that field (logic.short_price_question + where)
+PAY_TYPED = "pay_typed"  # True = that field was edited since it was opened
+PAY_ASK = "pay_ask"      # the open «Үнэ … зөв үү?» of that field (logic.price_question + where)
 
 
 def _pay_say(where: str, level: str, text: str) -> None:
@@ -763,13 +764,13 @@ def on_undo_cancel() -> None:
 
 
 def on_price_open(service_id: int, where: str, price: int | None) -> None:
-    st.session_state.pop(PAY_ASK, None)
+    on_price_close()
     st.session_state[PAY_EDIT] = service_id
     st.session_state[f"pay_price_{where}"] = logic.price_input_text(price)
 
 
 def on_price_close() -> None:
-    for key in (PAY_EDIT, PAY_ASK):
+    for key in (PAY_EDIT, PAY_ASK, PAY_TYPED):
         st.session_state.pop(key, None)
 
 
@@ -778,15 +779,7 @@ def on_price_ask_close() -> None:
     st.session_state.pop(PAY_ASK, None)
 
 
-def on_price_suggested(service_id: int, where: str, typed: int, suggested: int) -> None:
-    """«Тийм»: put the suggested price in the field and save (not if the price was edited meanwhile)."""
-    key = f"pay_price_{where}"
-    if logic.parse_price(st.session_state.get(key))[0] == typed:
-        st.session_state[key] = logic.price_input_text(suggested)
-    on_price_save(service_id, where)
-
-
-def price_question(where: str) -> dict | None:
+def open_price_question(where: str) -> dict | None:
     """The open question of this price field; dropped when the price was edited after it was asked."""
     ask = st.session_state.get(PAY_ASK)
     if ask is None or ask["where"] != where:
@@ -797,25 +790,29 @@ def price_question(where: str) -> dict | None:
     return ask
 
 
-def on_price_format(where: str) -> None:
-    """Leaving the field: "85000" -> "85 000" (a wrong value stays as typed)."""
-    key = f"pay_price_{where}"
-    value, error = logic.parse_price(st.session_state.get(key))
-    if error is None:
-        st.session_state[key] = logic.price_input_text(value)
+def on_price_typed() -> None:
+    """The price field was edited: from now on it holds what a person typed, not the stored price."""
+    st.session_state[PAY_TYPED] = True
+
+
+def price_total(typed: int | None) -> int | None:
+    """What «Хадгалах» will save. A stored price nobody edited stays as it is: converting 5 000₮ again
+    would make it 5 000 000₮."""
+    return logic.service_total(typed) if st.session_state.get(PAY_TYPED) else typed
 
 
 def on_price_save(service_id: int, where: str, kept: int | None = None) -> None:
-    """PUT /services/{id}/price; an empty field clears the price. A price without its last zeros (1224) is
-    asked about first; ``kept`` = the low price confirmed with «Үгүй, … зөв»."""
+    """PUT /services/{id}/price; an empty field clears the price. A typed total of
+    10 000-99 999 is asked about first; ``kept`` = that number, confirmed with «Тийм, 85 000₮»."""
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if error:
         _pay_say(where, "error", error)
         return
-    short = logic.short_price_question(value)
-    if short and value != kept:
-        st.session_state[PAY_ASK] = {**short, "where": where}
+    low = logic.price_question(value) if st.session_state.get(PAY_TYPED) else None
+    if low and value != kept:
+        st.session_state[PAY_ASK] = {**low, "where": where}
         return
+    value = price_total(value)
     try:
         api_client.set_price(service_id, value)
     except api_client.ApiError as exc:
@@ -865,15 +862,19 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
                                   type="primary" if action == "paid" else "secondary",
                                   on_click=on_payment, args=(sid, action, where))
         if st.session_state.get(PAY_EDIT) == sid:
-            st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder="Жишээ нь 85 000",
-                          on_change=on_price_format, args=(where,), help="Хоосон бол үнийг арилгана.")
-            ask = price_question(where)
+            st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder=logic.PRICE_HINT, live="100ms",
+                          on_change=on_price_typed, help="Хоосон бол үнийг арилгана.")
+            value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
+            if error:
+                html_block(f'<div class="warn-note">{html.escape(error)}</div>')
+            elif value is not None:
+                html_block(f'<div class="price-big">{logic.money_text(price_total(value))}</div>')
+            ask = open_price_question(where)
             if ask:
                 st.warning(ask["text"])
-                st.button("Тийм", key=f"pay_price_yes_{where}", type="primary", width="stretch",
-                          on_click=on_price_suggested, args=(sid, where, ask["value"], ask["suggested"]))
-                st.button("Үнэ засах", key=f"pay_price_fix_{where}", width="stretch", on_click=on_price_ask_close)
-                st.button(logic.price_kept_label(ask["value"]), key=f"pay_price_ok_{where}", width="stretch",
+                st.button("Үнэ засах", key=f"pay_price_fix_{where}", type="primary", width="stretch",
+                          on_click=on_price_ask_close)
+                st.button(ask["yes"], key=f"pay_price_ok_{where}", width="stretch",
                           on_click=on_price_save, args=(sid, where, ask["value"]))
                 return True
             with st.container(horizontal=True, key=f"pay_btns_price_{where}"):

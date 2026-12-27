@@ -1013,3 +1013,23 @@ def test_saved_payment_text_and_export_columns():
     assert logic.saved_payment_text({"payment_status": None}) == ""
     assert logic.EXPORT_COLUMNS[-2:] == ("Үнэ (₮)", "Төлбөр")
     assert logic.PAYMENT_FILTER == ("unpaid", "pending", "paid")
+
+
+# --- total service price: thousands may be left out (Ari 2026-12-27) ---------------------------
+
+@pytest.mark.parametrize(("typed", "total", "asked"), [
+    (None, None, False), (0, 0, False),
+    (1, 1_000, False), (555, 555_000, False), (1224, 1_224_000, False), (9_999, 9_999_000, False),
+    (10_000, 10_000, True), (85_000, 85_000, True), (99_999, 99_999, True),
+    (100_000, 100_000, False), (1_224_000, 1_224_000, False),
+])
+def test_service_total(typed, total, asked) -> None:
+    assert logic.service_total(typed) == total
+    assert (logic.price_question(typed) is not None) == asked
+
+
+def test_payload_has_the_full_amount() -> None:
+    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224"}
+    payload, errors = logic.build_service_payload("plate", "1234УБА", False, form)
+    assert errors == [] and payload["price_mnt"] == 1_224_000
+    assert form["price_mnt"] == "1 224"          # the field is not rewritten, so nothing converts twice

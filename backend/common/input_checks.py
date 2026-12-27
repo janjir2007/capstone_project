@@ -13,8 +13,6 @@ MAX_REAL_KM = 3_000_000  # above this = not a real odometer
 # З И Л Я are on real plates. Do NOT add them to PLATE_LETTERS itself: ml/vision/char_cnn.py builds
 # its 31 classes from it and the trained model would break.
 TYPED_LETTERS: frozenset[str] = PLATE_LETTERS | frozenset("ЗИЛЯ")
-LOW_PRICE_MNT = 100_000         # below this = probably typed without the last zeros
-MAX_SUGGESTED_MNT = 10_000_000  # one oil change never costs more
 
 
 def odometer_problem(km: int, previous_km: int | None = None, same_day: bool = False) -> str | None:
@@ -32,14 +30,6 @@ def odometer_problem(km: int, previous_km: int | None = None, same_day: bool = F
         spaced = f"{previous_km:,}".replace(",", " ")
         return f"Өмнөх км {spaced} байсан. Шинэ км үүнээс их байх ёстой."
     return None
-
-
-def price_suggestion(price: int | None) -> int | None:
-    """1224 -> 1224000 to offer on a button. Never applied without a tap. None = nothing to ask."""
-    if price is None or price == 0 or price >= LOW_PRICE_MNT:
-        return None
-    suggested = price * 1000
-    return suggested if LOW_PRICE_MNT <= suggested <= MAX_SUGGESTED_MNT else None
 
 
 def clean_plate(raw: str) -> tuple[str, bool]:

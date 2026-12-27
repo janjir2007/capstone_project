@@ -29,8 +29,9 @@ Steps (st.session_state["rec_step"]):
   9.16b: optional «Нийт үнэ (₮)» in «Энэ удаа» (both layouts): typed as text, sent as price_mnt; never
   pre-filled. The amount is shown large under the field while typing.
   Airtable task 1 (rules: backend/common/input_checks.py): «Хадгалах» may first ask (rec_ask), one question
-  at a time: a km not higher than the last one -> «Тоолуур солисон» / «Гүйлтээ засах»; a price without
-  its last zeros -> «Тийм» (x1000) / «Үнэ засах» / «Үгүй, … зөв». An answer counts only for the value it
+  at a time: a km not higher than the last one -> «Тоолуур солисон» / «Гүйлтээ засах»; a total price
+  of 10 000-99 999 -> «Тийм, 85 000₮» / «Үнэ засах». Below 10 000 the thousands were left out: 1224 is sent
+  as 1 224 000 (logic.service_total) and shown so under the field. An answer counts only for the value it
   was given for (rec_km_ok, rec_price_ok). An impossible km is an error. A plate is shown as it is saved
   (capital Cyrillic); a new one of another shape than 4 digits + 3 letters gets a note.
 - success: «Хадгалагдлаа» (+ 9.16b «Үнэ: 85 000₮ · Хүлээгдэж байна») -> «Дараагийн машин» / «Машины карт үзэх».
@@ -306,15 +307,20 @@ def _send(payload: dict, force: bool) -> None:
     _goto("success")
 
 
+def _typed_price() -> int | None:
+    """The number in the price field as typed (not the full amount); None = empty or not a number."""
+    return logic.parse_price(st.session_state.get("f_price_mnt"))[0]
+
+
 def _question(payload: dict, card: dict | None) -> dict | None:
     """What to ask before saving, or None: {kind, value, text}. A value already confirmed is not asked again."""
-    km, price = payload.get("odometer_km"), payload.get("price_mnt")
+    km, price = payload.get("odometer_km"), _typed_price()
     km_text = logic.odometer_question(km, card)
     if km_text and st.session_state.get("rec_km_ok") != km:
         return {"kind": "km", "value": km, "text": km_text}
-    short = logic.short_price_question(price)
-    if short and st.session_state.get("rec_price_ok") != price:
-        return {"kind": "price", **short}
+    low = logic.price_question(price)
+    if low and st.session_state.get("rec_price_ok") != price:
+        return {"kind": "price", **low}
     return None
 
 
@@ -348,15 +354,8 @@ def on_save(second_service: bool = False) -> None:
 
 
 def on_value_ok(kind: str, value: int) -> None:
-    """«Тоолуур солисон» / «Үгүй, … зөв»: this km / price is right as typed."""
+    """«Тоолуур солисон» / «Тийм, 85 000₮»: this km / price is right as typed."""
     st.session_state[f"rec_{kind}_ok"] = value
-    on_save()
-
-
-def on_price_suggested(typed: int, suggested: int) -> None:
-    """«Тийм»: put the suggested price in the field and save (not if the price was edited meanwhile)."""
-    if logic.parse_price(st.session_state.get("f_price_mnt"))[0] == typed:
-        st.session_state["f_price_mnt"] = logic.price_input_text(suggested)
     on_save()
 
 
@@ -438,15 +437,17 @@ def _liters_input(card: dict | None) -> None:
 
 
 def _price_input() -> None:
-    """9.16b: «Нийт үнэ (₮)», optional; whole tugrik. live: the amount below follows the typing (the field
-    itself is not rewritten: that could move the cursor)."""
-    st.text_input("Нийт үнэ (₮)", key="f_price_mnt", placeholder="Жишээ нь 850 000", live="400ms",
+    """9.16b: «Нийт үнэ (₮)», optional; whole tugrik. The full amount that will be saved is shown large
+    below. The field itself is never rewritten: 1224 stays 1224 there, so it cannot be converted twice.
+    live: sent 0.1 s after the last key, so a quick «Хадгалах» (an iPhone may keep the field focused)
+    does not save without the price."""
+    st.text_input("Нийт үнэ (₮)", key="f_price_mnt", placeholder=logic.PRICE_HINT, live="100ms",
                   help="Заавал биш. Үнэ 0 бол «Төлсөн» болно.")
     value, error = logic.parse_price(st.session_state.get("f_price_mnt"))
     if error:
         common.html_block(f'<div class="warn-note">{html.escape(error)}</div>')
     elif value is not None:
-        common.html_block(f'<div class="price-big">{logic.money_text(value)}</div>')
+        common.html_block(f'<div class="price-big">{logic.money_text(logic.service_total(value))}</div>')
 
 
 def _driver_inputs() -> None:
@@ -460,7 +461,7 @@ def _open_question() -> dict | None:
     if ask is None:
         return None
     now = (st.session_state.get("f_odometer_km") if ask["kind"] == "km"
-           else logic.parse_price(st.session_state.get("f_price_mnt"))[0])
+           else _typed_price())
     if now != ask["value"]:
         on_cancel_ask()
         return None
@@ -476,11 +477,8 @@ def _save_buttons() -> None:
         st.button("Гүйлтээ засах", key="btn_km_fix", on_click=on_cancel_ask, type="primary", width="stretch")
     elif ask:
         st.warning(ask["text"])
-        st.button("Тийм", key="btn_price_yes", on_click=on_price_suggested, args=(ask["value"], ask["suggested"]),
-                  type="primary", width="stretch")
-        st.button("Үнэ засах", key="btn_price_fix", on_click=on_cancel_ask, width="stretch")
-        st.button(logic.price_kept_label(ask["value"]), key="btn_price_ok", on_click=on_value_ok,
-                  args=("price", ask["value"]), width="stretch")
+        st.button("Үнэ засах", key="btn_price_fix", on_click=on_cancel_ask, type="primary", width="stretch")
+        st.button(ask["yes"], key="btn_price_ok", on_click=on_value_ok, args=("price", ask["value"]), width="stretch")
     elif dup:
         ref = f" (№{dup['existing_id']})" if dup.get("existing_id") else ""
         st.warning(f"Энэ машиныг өнөөдөр аль хэдийн бүртгэсэн{ref}. Энэ хоёр дахь үйлчилгээ юу?")

@@ -274,3 +274,15 @@ def test_lookup_and_search_show_the_status(client: TestClient, pg: Connection, c
     assert [v["identifier"] for v in found] == ["4321УБД"]
     clock.at(1)
     assert client.get("/vehicles/search", params={"payment_status": "pending"}).json()["total"] == 1
+
+
+# ---------------------------------------------------------------- the API never multiplies a price
+
+
+@pytest.mark.parametrize("price", [1, 555, 1224, 85000])
+def test_api_stores_the_price_it_gets(client: TestClient, pg: Connection, price: int) -> None:  # noqa: F811
+    """Only the form turns 1224 into 1 224 000 (frontend/logic.py service_total)."""
+    service = save(client, pg, price_mnt=price)
+    assert service["price_mnt"] == price
+    changed = client.put(f"/services/{service['id']}/price", json={"price_mnt": price + 1})
+    assert changed.json()["price_mnt"] == price + 1

@@ -802,13 +802,13 @@ def test_impossible_odometer_has_no_way_past(fake_api) -> None:
 
 
 def test_replaced_meter_answer_counts_for_that_km_only(fake_api) -> None:
-    """Confirmed for 20 000, stopped by the price question, then the km is edited: asked again."""
+    """Confirmed for 20 000 km, stopped by the price question, then the km is edited: asked again."""
     seed_existing(fake_api)
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(20000).run()
-    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at.text_input(key="f_price_mnt").set_value("85000").run()
     at = click(click(at, "Хадгалах"), "Тоолуур солисон")
-    assert any("1 224 000₮ гэж бичих гэсэн үү?" in t for t in texts(at.warning))
+    assert any("Үнэ 85 000₮ зөв үү?" in t for t in texts(at.warning))
     at = click(at, "Үнэ засах")
     at.number_input(key="f_odometer_km").set_value(3000).run()
     at = click(at, "Хадгалах")
@@ -827,15 +827,15 @@ def test_km_edited_while_the_question_is_open(fake_api) -> None:
     assert step(at) == "success" and "odometer_replaced" not in fake_api.posts[-1][0]
 
 
-def test_lower_km_and_short_price_both_asked_then_one_post(fake_api) -> None:
+def test_lower_km_and_low_price_both_asked_then_one_post(fake_api) -> None:
     seed_existing(fake_api)
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(20000).run()
-    at.text_input(key="f_price_mnt").set_value("1224").run()
-    at = click(click(click(at, "Хадгалах"), "Тоолуур солисон"), "Тийм")
+    at.text_input(key="f_price_mnt").set_value("85000").run()
+    at = click(click(click(at, "Хадгалах"), "Тоолуур солисон"), "Тийм, 85 000₮")
     assert step(at) == "success" and len(fake_api.posts) == 1
     body = fake_api.posts[0][0]
-    assert (body["odometer_km"], body["odometer_replaced"], body["price_mnt"]) == (20000, True, 1_224_000)
+    assert (body["odometer_km"], body["odometer_replaced"], body["price_mnt"]) == (20000, True, 85_000)
 
 
 def test_no_odometer_warning_for_new_or_mine_truck(fake_api) -> None:
@@ -875,14 +875,14 @@ def test_form_edited_while_second_service_is_asked(fake_api) -> None:
     at.number_input(key="f_odometer_km").set_value(210050).run()
     at = click(at, "Хадгалах")
     at.number_input(key="f_odometer_km").set_value(210060).run()
-    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at.text_input(key="f_price_mnt").set_value("85000").run()
     at = click(at, SECOND_SERVICE)
-    assert any("1 224 000₮" in t for t in texts(at.warning)) and len(fake_api.services) == 2
-    at = click(at, "Тийм")                                         # the price; then the second service again
+    assert any("85 000₮" in t for t in texts(at.warning)) and len(fake_api.services) == 2
+    at = click(at, "Тийм, 85 000₮")                                         # the price; then the second service again
     assert len(fake_api.services) == 2
     at = click(at, SECOND_SERVICE)
     body = fake_api.posts[-1][0]
-    assert step(at) == "success" and (body["odometer_km"], body["price_mnt"]) == (210060, 1_224_000)
+    assert step(at) == "success" and (body["odometer_km"], body["price_mnt"]) == (210060, 85_000)
 
 
 def test_duplicate_cancel(fake_api) -> None:
@@ -1739,16 +1739,19 @@ def pay_buttons(at: AppTest, where: str = "card") -> list[str]:
 
 # --- record form + success ------------------------------------------------------------------
 
-def test_record_form_sends_price_spaced_by_thousands(fake_api) -> None:
-    at = to_form(run_app(RECORD), "1234 УБА")
-    at = fill_new_vehicle(at)
+@pytest.mark.parametrize(("typed", "shown", "sent"), [
+    ("555", "555 000₮", 555_000), ("1224", "1 224 000₮", 1_224_000), ("850 000", "850 000₮", 850_000)])
+def test_record_form_shows_and_sends_the_full_price(fake_api, typed, shown, sent) -> None:
+    at = fill_new_vehicle(to_form(run_app(RECORD), "1234 УБА"))
     field = at.text_input(key="f_price_mnt")
     assert field.label == "Нийт үнэ (₮)" and field.value == ""      # optional, never pre-filled
-    field.set_value("85000").run()
-    assert '<div class="price-big">85 000₮</div>' in html_blocks(at)  # shown large while typing
+    field.set_value(typed).run()
+    at.run()                                                          # another redraw changes nothing
+    assert at.text_input(key="f_price_mnt").value == typed
+    assert f'<div class="price-big">{shown}</div>' in html_blocks(at)  # large, before saving
     at = click(on(at, RECORD), "Хадгалах")
-    assert not at.exception and fake_api.posts[-1][0]["price_mnt"] == 85000
-    assert "Үнэ: 85 000₮ · Хүлээгдэж байна" in html_blocks(at)
+    assert not at.exception and fake_api.posts[-1][0]["price_mnt"] == sent
+    assert f"Үнэ: {shown} · Хүлээгдэж байна" in html_blocks(at)
 
 
 def test_record_form_without_price_sends_none(fake_api) -> None:
@@ -1774,27 +1777,37 @@ def test_record_form_bad_price_is_not_sent(fake_api, typed) -> None:
     assert not fake_api.posts and any("Үн" in e.value for e in at.error)
 
 
-def price_question(fake_api) -> AppTest:
-    """A new truck with the price 1224 (the last three zeros forgotten), after «Хадгалах»."""
+def low_price_asked(fake_api) -> AppTest:
+    """A new truck with the price 85 000, after «Хадгалах»: kept as typed, but asked about."""
     at = fill_new_vehicle(to_form(run_app(RECORD), "1234 УБА"))
-    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at.text_input(key="f_price_mnt").set_value("85000").run()
     at = click(at, "Хадгалах")
-    assert "1 224 000₮ гэж бичих гэсэн үү?" in texts(at.warning) and fake_api.posts == []
+    assert "Үнэ 85 000₮ зөв үү?" in texts(at.warning) and fake_api.posts == []
     return at
 
 
-@pytest.mark.parametrize(("answer", "price"), [("Тийм", 1_224_000), ("Үгүй, 1 224₮ зөв", 1224)])
-def test_short_price_is_asked_then_saved(fake_api, answer, price) -> None:
-    at = click(price_question(fake_api), answer)
-    assert step(at) == "success" and fake_api.posts[-1][0]["price_mnt"] == price
+def test_low_price_saved_after_confirmation(fake_api) -> None:
+    at = click(low_price_asked(fake_api), "Тийм, 85 000₮")
+    assert step(at) == "success" and fake_api.posts[-1][0]["price_mnt"] == 85_000
 
 
-def test_short_price_can_be_corrected(fake_api) -> None:
-    at = click(price_question(fake_api), "Үнэ засах")
+def test_low_price_can_be_corrected(fake_api) -> None:
+    at = click(low_price_asked(fake_api), "Үнэ засах")
     assert not texts(at.warning) and step(at) == "form" and fake_api.posts == []
-    at.text_input(key="f_price_mnt").set_value("1300000").run()
+    at.text_input(key="f_price_mnt").set_value("1300").run()
     at = click(at, "Хадгалах")
     assert fake_api.posts[-1][0]["price_mnt"] == 1_300_000
+
+
+def test_price_converted_once_through_the_other_questions(fake_api) -> None:
+    """1224 with a lower km and a second service today: three sends of the form, still 1 224 000."""
+    vehicle = seed_existing(fake_api)
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(5000).run()
+    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at = click(click(click(at, "Хадгалах"), "Тоолуур солисон"), SECOND_SERVICE)
+    assert step(at) == "success" and {b["price_mnt"] for b, _ in fake_api.posts} == {1_224_000}
 
 
 # --- plate as typed -> capital Cyrillic (Airtable task 1) ---------------------------------------
@@ -1962,40 +1975,53 @@ def test_card_unpaid_shows_since_and_history_pills(fake_api) -> None:
     assert "Төлөөгүй" not in page                                     # the old label is gone
 
 
-@pytest.fixture
-def card_1224(fake_api):
-    """The truck card with 1224 typed as the price and «Хадгалах» pressed; price 60 000 or none before."""
-    def ask(old_price: int | None) -> AppTest:
-        seed_existing(fake_api)
-        set_payment(fake_api, 1, "pending", old_price)
-        at = open_card()
-        label = "Үнэ оруулах" if old_price is None else "Үнэ засах"
-        at = click(at, label)
-        at.text_input(key="pay_price_card").set_value("1224").run()
-        at = at.button(key="pay_price_save_card").click().run()
-        assert "1 224 000₮ гэж бичих гэсэн үү?" in texts(at.warning) and fake_api.prices == []
-        return at
-    return ask
+def price_field(fake_api, stored: int | None) -> AppTest:
+    """The truck card with the price field open; ``stored`` = the price before (None = «Үнэ оруулах»)."""
+    seed_existing(fake_api)
+    set_payment(fake_api, 1, "pending", stored)
+    return click(open_card(), "Үнэ оруулах" if stored is None else "Үнэ засах")
 
 
-@pytest.mark.parametrize("old_price", [None, 60000])   # «Үнэ оруулах» / «Үнэ засах»
-@pytest.mark.parametrize(("answer", "price"), [("Тийм", 1_224_000), ("Үгүй, 1 224₮ зөв", 1224)])
-def test_card_short_price_is_asked_then_saved(fake_api, card_1224, old_price, answer, price) -> None:
-    at = click(card_1224(old_price), answer)
-    assert not at.exception and fake_api.prices == [(1, price)]
+def save_price(at: AppTest, typed: str | None = None) -> AppTest:
+    if typed is not None:
+        at.text_input(key="pay_price_card").set_value(typed).run()
+    return at.button(key="pay_price_save_card").click().run()
+
+
+@pytest.mark.parametrize("stored", [None, 60000])   # «Үнэ оруулах» / «Үнэ засах»
+@pytest.mark.parametrize(("typed", "shown", "sent"), [("555", "555 000₮", 555_000), ("1224", "1 224 000₮", 1_224_000)])
+def test_card_price_without_thousands(fake_api, stored, typed, shown, sent) -> None:
+    at = price_field(fake_api, stored)
+    at.text_input(key="pay_price_card").set_value(typed).run()
+    assert f'<div class="price-big">{shown}</div>' in html_blocks(at)
+    at = save_price(at)
+    assert not at.exception and fake_api.prices == [(1, sent)] and not at.warning
+
+
+@pytest.mark.parametrize("stored", [5000, 1224, 60000])
+def test_card_stored_price_is_not_converted_again(fake_api, stored) -> None:
+    """Typed 5 -> 5 000₮ saved. Opening the field and saving without an edit must not make it 5 000 000."""
+    at = price_field(fake_api, stored)
+    assert f'<div class="price-big">{logic.money_text(stored)}</div>' in html_blocks(at)
+    at = save_price(at)
+    assert not at.exception and not at.warning and fake_api.prices in ([], [(1, stored)])
+
+
+def test_card_stored_low_price_can_be_typed_again(fake_api) -> None:
+    """An old 1224 is corrected by typing 1224 again."""
+    at = save_price(price_field(fake_api, 1224), "1224")
+    assert fake_api.prices == [(1, 1_224_000)] and not at.exception
+
+
+def test_card_low_price_is_asked(fake_api) -> None:
+    at = save_price(price_field(fake_api, None), "85000")
+    assert "Үнэ 85 000₮ зөв үү?" in texts(at.warning) and fake_api.prices == []
+    at.text_input(key="pay_price_card").set_value("86000").run()     # edited: the old question is gone
     assert not at.warning
-
-
-def test_card_short_price_can_be_corrected(fake_api, card_1224) -> None:
-    at = card_1224(None)
-    at.text_input(key="pay_price_card").set_value("1500").run()       # edited: the old question is gone
-    assert not at.warning
-    at = at.button(key="pay_price_save_card").click().run()
-    at = at.button(key="pay_price_fix_card").click().run()
+    at = save_price(at).button(key="pay_price_fix_card").click().run()
     assert not at.warning and fake_api.prices == []
-    at.text_input(key="pay_price_card").set_value("1300000").run()
-    at = at.button(key="pay_price_save_card").click().run()
-    assert fake_api.prices == [(1, 1_300_000)]
+    at = click(save_price(at), "Тийм, 86 000₮")
+    assert fake_api.prices == [(1, 86_000)] and not at.warning
 
 
 def test_card_price_edit(fake_api) -> None:
@@ -2005,7 +2031,6 @@ def test_card_price_edit(fake_api) -> None:
     assert "Үнэ оруулаагүй" in html_blocks(at)
     at = at.button(key="pay_price_open_card").click().run()
     at.text_input(key="pay_price_card").set_value("120000").run()
-    assert at.text_input(key="pay_price_card").value == "120 000"
     at = at.button(key="pay_price_save_card").click().run()
     assert fake_api.prices == [(1, 120000)] and "Үнийг хадгаллаа." in texts(at.success)
     assert "120 000₮" in html_blocks(at)

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
-from backend.common.input_checks import clean_plate, odometer_problem, price_suggestion
+from backend.common.input_checks import clean_plate, odometer_problem
 
 # --- Labels (UI text in Mongolian) ------------------------------------------
 
@@ -858,7 +858,7 @@ def build_service_payload(
     if price_error:
         errors.append(price_error)
     elif price is not None:
-        payload["price_mnt"] = price
+        payload["price_mnt"] = service_total(price)  # the only conversion on this form
     return payload, errors
 
 
@@ -1103,6 +1103,9 @@ def preview_rows(preview: dict) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- task 9.16b: manual payment
 
 MAX_PRICE_MNT = 100_000_000  # the API's limit (contract v0.22): catches extra zeros
+FULL_PRICE_FROM = 10_000      # a total below this was typed without its thousands (Ari 2026-12-27)
+USUAL_PRICE_FROM = 100_000    # a total below this is unusual: asked about before saving
+PRICE_HINT = "1224 гэвэл 1 224 000₮"  # placeholder of both price fields
 PRICE_NOT_GIVEN = "Үнэ оруулаагүй"
 PRICE_NOT_WHOLE = "Үнийг бүхэл тоогоор оруулна уу (жишээ нь 85 000)."
 PRICE_TOO_BIG = "Үнэ хэт их байна (100 000 000₮ хүртэл)."
@@ -1134,18 +1137,23 @@ def parse_price(raw: Any) -> tuple[int | None, str | None]:
     return value, None
 
 
-def short_price_question(price: int | None) -> dict[str, Any] | None:
-    """A price typed without its last zeros (1224) -> {value, suggested, text}; None = nothing to ask.
-    The same question on the record form and on the truck card / dashboard price field."""
-    suggested = price_suggestion(price)
-    if suggested is None:
+def service_total(typed: int | None) -> int | None:
+    """The TOTAL price of one service from the number typed: the thousands may be left out.
+
+    1-9 999 -> x 1 000 (555 -> 555 000, 1224 -> 1 224 000); 0, empty and 10 000 or more stay as typed.
+    Call it once, on what a person typed: never on a stored price (5 -> 5 000 -> 5 000 000), and never
+    for unit prices (per litre, per pack, filters: Airtable task 7). The API gets the full amount.
+    """
+    if typed is not None and 0 < typed < FULL_PRICE_FROM:
+        return typed * 1000
+    return typed
+
+
+def price_question(typed: int | None) -> dict[str, Any] | None:
+    """A typed total of 10 000-99 999 is kept, but asked about -> {value, text, yes}; None = nothing to ask."""
+    if typed is None or not FULL_PRICE_FROM <= typed < USUAL_PRICE_FROM:
         return None
-    return {"value": price, "suggested": suggested, "text": f"{money_text(suggested)} гэж бичих гэсэн үү?"}
-
-
-def price_kept_label(price: int) -> str:
-    """The third answer to that question: the low price is right as typed."""
-    return f"Үгүй, {money_text(price)} зөв"
+    return {"value": typed, "text": f"Үнэ {money_text(typed)} зөв үү?", "yes": f"Тийм, {money_text(typed)}"}
 
 
 def price_input_text(value: int | None) -> str:
