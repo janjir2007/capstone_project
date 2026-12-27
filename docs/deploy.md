@@ -1070,7 +1070,8 @@ service_records s ON s.id = u.service_id JOIN vehicles v ON v.id = s.vehicle_id 
 
 ## 17. Airtable task 3: debt rules, contracts, wrong payer (migration 015)
 
-**Not deployed yet.** Same rules as section 16: one step at a time, stop if a result differs, not 03:00-04:00.
+**Done on 2026-12-27:** server on `b046cb3`, 64 services unchanged. Still open: step 7, no contract company was added yet.
+The steps stay here for going back. Same rules as section 16: one step at a time, stop if a result differs, not 03:00-04:00.
 `<...>` are placeholders: never write a real login, plate, phone or company in this file.
 
 **1. Look first** (only reads)
