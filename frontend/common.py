@@ -151,12 +151,14 @@ a.logout:hover {color: var(--pri-dark);}
 [data-testid="stButtonGroup"] button p {font-size: 15px; font-weight: 500;}
 [data-testid="stButtonGroup"] button[aria-checked="true"] {background: var(--pri) !important; color: #fff !important;}
 /* oil grade = segmented control: grey track, selected segment white */
-.st-key-f_oil_choice, .st-key-f_oil_choice [data-testid="stButtonGroup"], .st-key-f_oil_choice div:has(> button) {width: 100% !important; max-width: none !important;}
-.st-key-f_oil_choice div:has(> button) {display: flex; background: var(--fill); border-radius: 14px; padding: 4px; gap: 0 !important;}
-.st-key-f_oil_choice button {flex: 1 1 0; min-width: 0; padding: 4px 2px !important; min-height: 44px; border-radius: 11px !important; background: transparent !important; color: var(--ink2) !important;}
-.st-key-f_oil_choice button[aria-checked="true"] {background: #fff !important; color: var(--ink) !important; box-shadow: 0 1px 3px rgba(16,24,40,.12);}
-.st-key-f_oil_choice button[aria-checked="true"] p {font-weight: 600;}
-.st-key-f_oil_choice button p, .st-key-f_oil_choice button div {overflow: visible !important; text-overflow: clip !important; white-space: nowrap;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]), :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) [data-testid="stButtonGroup"], :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) div:has(> button) {width: 100% !important; max-width: none !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) div:has(> button) {display: flex; background: var(--fill); border-radius: 14px; padding: 4px; gap: 0 !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button {flex: 1 1 0; min-width: 0; padding: 4px 2px !important; min-height: 44px; border-radius: 11px !important; background: transparent !important; color: var(--ink2) !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button[aria-checked="true"] {background: #fff !important; color: var(--ink) !important; box-shadow: 0 1px 3px rgba(16,24,40,.12);}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button[aria-checked="true"] p {font-weight: 600;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button p, :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button div {overflow: visible !important; text-overflow: clip !important; white-space: nowrap;}
+[class*="st-key-flt_choice_"] button {flex: 1 1 auto;}  /* Airtable task 5: the long answer gets more room */
+[data-testid="stMultiSelect"] input:focus-visible {outline: none !important;}  /* the whole field shows the focus */
 /* liters: label left, stepper right */
 .st-key-liters_row {align-items: center !important;}
 .st-key-f_liters [data-testid="stNumberInputContainer"] {background: var(--fill); padding: 4px; height: 56px;}
@@ -951,6 +953,8 @@ def _send_filters(service_id: int, where: str, items: list[dict], phone: str | N
 def filters_editor(service: dict, where: str) -> None:
     """The open «Фильтр засах» with the new total, «Болих» / «Хадгалах» or its question."""
     sid = service["id"]
+    if f"flt_choice_{where}" not in st.session_state:  # Streamlit forgets fields that were not on the screen
+        filters.load(where, service)
     filters.draw(where)
     answers = filters.read(where)
     filters.total_block(service.get("price_mnt"), logic.filters_sum(answers["filter_choice"], answers["filter_rows"]))

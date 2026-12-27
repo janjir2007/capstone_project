@@ -1258,7 +1258,8 @@ dc exec -T db dropdb -U oil copy_016 < /dev/null
 ```
 
 You should see: four lines, `start`, `up`, `down`, `up`, with exactly the same numbers and no `ERROR`, then `0` (no old
-service got another total). The first two numbers are those of step 3. Otherwise stop: nothing live has changed.
+service got another total). The first two numbers are those of step 3. `NOTICE: relation "products" already
+exists, skipping` at the last `up` is fine. Otherwise stop: nothing live has changed.
 
 **8. Update the live database and copy the list.** The app is off for about a minute.
 

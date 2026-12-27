@@ -341,6 +341,17 @@ def test_edit_that_makes_a_debt_asks_for_the_phone(fake_api) -> None:
     assert len(pay_buttons(at)) >= 1
 
 
+def test_cancelled_phone_shows_the_saved_filters_again(fake_api) -> None:
+    saved(fake_api, 0, [{"code": A, "quantity": 2, "unit_price_mnt": 0}], payment_status="paid", driver_phone=None)
+    at = edit(open_card())
+    at.text_input(key=f"flt_price_card_{A}").set_value("45000")
+    at = save_edit(on(at, CARD).run())
+    assert texts(at.error) == [PHONE_NEEDED]
+    at = on(at, CARD).button(key="pay_phone_no_card").click().run()
+    assert at.multiselect(key="flt_codes_card").value == [A] and at.text_input(key=f"flt_price_card_{A}").value == "0"
+    assert fake_api.item_puts == []
+
+
 def test_a_filter_that_left_the_list_can_be_kept(fake_api) -> None:
     saved(fake_api)
     fake_api.stock = [FILTERS[1]]
