@@ -50,6 +50,7 @@ so it may change widget values (pre-fill, reset) and the step.
 """
 
 import html
+from functools import partial
 
 import streamlit as st
 
@@ -58,6 +59,7 @@ from frontend import api_client, common, logic, native_camera
 
 # the open question + the values already confirmed + the contract companies read for this form
 ANSWERS = ("rec_ask", "rec_km_ok", "rec_fast_ok", "rec_price_ok", "rec_companies", "rec_companies_failed")
+PLATE = "plate"  # keeps the price field of the plate screen apart from the card and the dashboard
 NEW_VEHICLE = -1  # option in the "which company?" radio for fleet numbers
 STEP = "rec_step"
 # Fields typed/kept as they are; oil grade and model go through a choice widget (T6).
@@ -235,8 +237,12 @@ def _status_card() -> dict | None:
     return (st.session_state.get("rec_status") or {}).get("card")
 
 
-def on_unpaid_paid(service_ids: list[int]) -> None:
-    """Plate screen «Төлсөн»: mark every «Авлага» service of this truck paid, then look it up again."""
+def on_unpaid_paid(service_ids: list[int], need_price: list[tuple[int, str]]) -> None:
+    """Plate screen «Төлсөн»: mark every «Авлага» service of this truck paid, then look it up again.
+    Missing prices are asked first, one by one, so it never stops with only some of them paid."""
+    if need_price:
+        common.on_price_first(need_price[0][0], PLATE)
+        return
     for sid in service_ids:
         try:
             api_client.set_payment(sid, "paid")
@@ -246,6 +252,17 @@ def on_unpaid_paid(service_ids: list[int]) -> None:
     else:
         st.session_state["rec_unpaid_msg"] = ("success", "Төлбөр бүртгэгдлээ.")
     st.session_state.pop("rec_status", None)  # the next draw asks the API again (fresh statuses)
+
+
+def on_unpaid_price(service_ids: list[int], need_price: list[tuple[int, str]], sid: int, where: str,
+                    kept: int | None = None) -> None:
+    """The price of the first one in ``need_price`` was typed: save it, then the next one or «Төлсөн»."""
+    price = common.save_first_price(sid, where, kept)
+    if price is None:
+        return
+    st.session_state.pop("rec_status", None)  # the box shows the new amount
+    st.session_state.pop(common.PAY_MSG, None)  # «Үнийг хадгаллаа.»: the last message says it all
+    on_unpaid_paid([i for i in service_ids if i != sid or price > 0], need_price[1:])  # 0 = «Төлсөн» already
 
 
 def on_unpaid_continue(q: tuple[str, str]) -> None:
@@ -265,9 +282,15 @@ def unpaid_box(identifier_type: str, typed: str) -> None:
     with st.container(key="rec_unpaid"):
         common.html_block(f'<div class="unpaid-box"><div class="t">{html.escape(notice["text"])}</div>'
                           f'<div class="a">{html.escape(notice["amount"])}</div></div>')
+        need = notice["need_price"]
+        if need and st.session_state.get(common.PAY_FIRST) == need[0][0]:
+            common.show_pay_message(PLATE)
+            common.html_block(f'<div class="pay-line">{html.escape(logic.price_first_text(need[0][1]))}</div>')
+            common.price_field(need[0][0], PLATE, partial(on_unpaid_price, notice["service_ids"], need), first=True)
+            return
         with st.container(horizontal=True, key="rec_unpaid_btns"):
             st.button("Төлсөн", key="btn_unpaid_paid", type="primary", width="stretch",
-                      on_click=on_unpaid_paid, args=(notice["service_ids"],))
+                      on_click=on_unpaid_paid, args=(notice["service_ids"], notice["need_price"]))
             st.button("Үргэлжлүүлэх", key="btn_unpaid_continue", width="stretch",
                       on_click=on_unpaid_continue, args=(q,))
 
@@ -511,7 +534,9 @@ def _payment_inputs(card: dict | None) -> None:
     if price == 0:
         return
     options = [logic.UNPAID] if price is None else [logic.PAID, logic.UNPAID]
-    if st.session_state.get("f_paid") not in options:
+    # Only reset a choice that is no longer possible. Writing None while nothing is chosen would send "empty"
+    # to the browser on every redraw, and clear a quick tap. The same for the payer and the company below.
+    if st.session_state.get("f_paid") not in (None, *options):
         st.session_state["f_paid"] = None  # the price was removed after «Төлсөн»
     st.segmented_control("Төлбөр", options, key="f_paid", format_func=logic.PAID_LABELS.get)
     note = logic.NO_PRICE_NO_PAID if price is None else logic.PARTLY_PAID
@@ -527,7 +552,7 @@ def _payment_inputs(card: dict | None) -> None:
     payers = ["driver", "company"] if companies else ["driver"]
     # The driver pays unless «Компани» is chosen. Set here and not in _apply_form: Streamlit sends a value to
     # the browser only in the run that sets it, and this field is first drawn some runs later.
-    if st.session_state.setdefault("f_payer", "driver") not in payers:
+    if st.session_state.setdefault("f_payer", "driver") not in (None, *payers):
         st.session_state["f_payer"] = None  # no contract left: chosen again, never changed silently
     st.segmented_control("Төлөгч", payers, key="f_payer", format_func=logic.PAYER_LABELS.get)
     if st.session_state.get("rec_companies_failed"):
@@ -535,7 +560,7 @@ def _payment_inputs(card: dict | None) -> None:
     if st.session_state.get("f_payer") != "company":
         return
     names = {c["id"]: c["name"] for c in companies}
-    if st.session_state.get("f_payer_company_id") not in names:
+    if st.session_state.get("f_payer_company_id") not in (None, *names):
         st.session_state["f_payer_company_id"] = None
     st.selectbox("Төлөх компани", list(names), key="f_payer_company_id", index=None, format_func=names.get,
                  placeholder="Гэрээт компани сонгох")

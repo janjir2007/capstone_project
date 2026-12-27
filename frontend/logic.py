@@ -1330,6 +1330,19 @@ PAYMENT_CONFLICTS: dict[str, str] = {
 }
 
 
+PRICE_THEN_PAID = "Үнээ хадгалахад «Төлсөн» болно."
+
+
+def price_first_text(service_date: str | None) -> str:
+    """Plate screen: which service the asked price belongs to (a truck can have several debts)."""
+    return f"{service_date or NOT_GIVEN} өдрийн үйлчилгээний үнийг оруулна уу."
+
+
+def price_is_needed(status: int, detail: Any) -> bool:
+    """A new service is never «Төлсөн» without a price; ask for it first (Airtable task 3)."""
+    return status == 422 and isinstance(detail, dict) and detail.get("code") == "price_needed"
+
+
 def phone_is_needed(status: int, detail: Any) -> bool:
     """Airtable task 3: the change would leave a debt without a phone; ask for one and send it again."""
     return status == 422 and isinstance(detail, dict) and detail.get("code") == "phone_needed"
@@ -1341,7 +1354,7 @@ def payment_error_text(status: int, detail: Any) -> str:
         return PAYMENT_CONFLICTS[detail["code"]]
     if status == 404:
         return "Үйлчилгээ олдсонгүй. Хуудсаа шинэчилнэ үү."
-    if phone_is_needed(status, detail):
+    if phone_is_needed(status, detail) or price_is_needed(status, detail):
         return detail["message"]
     if status == 422:
         return "Үнийг бүхэл тоогоор оруулна уу (0 – 100 000 000₮)."
@@ -1352,7 +1365,8 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
     """Plate screen (9.16b): the truck's «Авлага» services, or None when it has none.
 
     Keys: text «Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй» (the OLDEST unpaid date), amount line
-    («80 000₮» / «Үнэ оруулаагүй»; several: «нийт 2 үйлчилгээ · 160 000₮»), service_ids (to pay them all).
+    («80 000₮» / «Үнэ оруулаагүй»; several: «нийт 2 үйлчилгээ · 160 000₮»), service_ids (to pay them all),
+    need_price [(id, date)]: new ones that need a price before «Төлсөн» (services before Airtable task 3 do not).
     """
     owed = [s for s in (card or {}).get("history") or [] if s.get("payment_status") == "unpaid"]
     if not owed:
@@ -1369,7 +1383,9 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
     payers = sorted({s["payer_company"]["name"] for s in owed if s.get("payer_company")})
     if payers:  # Airtable task 3: the driver may not know that the company owes it
         amount += f" · Төлөгч: {', '.join(payers)}"
-    return {"text": f"Өмнөх үйлчилгээ ({oldest.get('service_date') or NOT_GIVEN}) төлөгдөөгүй",
+    need_price = [(s["id"], s.get("service_date")) for s in sorted(owed, key=lambda s: s["id"])
+                  if s.get("price_mnt") is None and s.get("payer")]
+    return {"need_price": need_price, "text": f"Өмнөх үйлчилгээ ({oldest.get('service_date') or NOT_GIVEN}) төлөгдөөгүй",
             "amount": amount, "service_ids": [s["id"] for s in sorted(owed, key=lambda s: s["id"])]}
 
 

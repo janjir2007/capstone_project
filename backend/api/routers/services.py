@@ -47,7 +47,8 @@ from backend.api.models import Company, Destination, ServiceRecord, Vehicle
 from backend.api.payments import MANUAL_PAID
 from backend.api.routers.vehicles import service_out
 from backend.api.schemas import PaymentIn, PriceIn, ServiceCreate, ServiceCreated, ServiceOut
-from backend.common.input_checks import NO_CONTRACT, PHONE_NEEDED, clean_plate, is_debt, odometer_problem
+from backend.common.input_checks import (NO_CONTRACT, PAID_NEEDS_PRICE, PHONE_NEEDED, PRICE_NEEDED, clean_plate,
+                                         is_debt, odometer_problem)
 from backend.common.plates import normalize_plate
 
 router = APIRouter(tags=["services"])
@@ -292,6 +293,13 @@ def keep_reachable(record: ServiceRecord, driver_phone: str | None) -> None:
         raise unprocessable({"code": "phone_needed", "message": PHONE_NEEDED})
 
 
+def paid_has_price(record: ServiceRecord, message: str) -> None:
+    """Airtable task 3: «Төлсөн» without a price says nothing about the money, so 422 price_needed.
+    Services saved before task 3 (empty payer) are free."""
+    if record.payer is not None and record.paid_at is not None and record.price_mnt is None:
+        raise unprocessable({"code": "price_needed", "message": message})
+
+
 @router.post("/services/{service_id}/payment", response_model=ServiceOut)
 def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowDep) -> ServiceOut:
     """«Төлсөн» / «Авлага» / «Буцаах» on one service (any of the truck's services, not only the newest).
@@ -299,6 +307,7 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
     - paid: paid_at = now (kept if already set: a second tap changes nothing)
     - unpaid: marked_unpaid_at = now (kept if already set) and paid_at cleared (corrects a «Төлсөн»)
     - undo_paid: paid_at cleared; the rule decides again (pending, or «Авлага» after 24 h)
+    A new service without a price cannot be paid -> 422 price_needed (set the price first).
     Price 0 = nothing owed, always «Төлсөн»: unpaid / undo_paid -> 409 (change the price first).
     """
     record = tracked_service(session, service_id)
@@ -313,6 +322,7 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
         record.paid_at = None
     else:  # undo_paid
         record.paid_at = None
+    paid_has_price(record, PRICE_NEEDED)
     keep_reachable(record, body.driver_phone)
     session.commit()
     session.refresh(record)
@@ -322,9 +332,10 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
 @router.put("/services/{service_id}/price", response_model=ServiceOut)
 def set_price(service_id: int, body: PriceIn, session: SessionDep, now: NowDep) -> ServiceOut:
     """Change the price after saving (PM Q2). null clears it. Clicks are kept: a paid service stays paid;
-    price 0 makes it «Төлсөн» (nothing owed)."""
+    price 0 makes it «Төлсөн» (nothing owed). The price of a paid new service cannot be cleared."""
     record = tracked_service(session, service_id)
     record.price_mnt = body.price_mnt
+    paid_has_price(record, PAID_NEEDS_PRICE)
     keep_reachable(record, body.driver_phone)
     session.commit()
     session.refresh(record)

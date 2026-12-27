@@ -943,12 +943,17 @@ def test_unpaid_notice():
     assert logic.unpaid_notice(None) is None
     assert logic.unpaid_notice({"history": [_svc("pending"), _svc(None)]}) is None
     one = logic.unpaid_notice({"history": [{**_svc("unpaid"), "service_date": "2026-11-12"}]})
-    assert one == {"text": "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй", "amount": "80 000₮", "service_ids": [7]}
+    assert one == {"text": "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй", "amount": "80 000₮", "service_ids": [7],
+                   "need_price": []}
     two = logic.unpaid_notice({"history": [
         {"id": 9, "payment_status": "unpaid", "price_mnt": None, "service_date": "2026-11-20"},
         {"id": 7, "payment_status": "unpaid", "price_mnt": 80000, "service_date": "2026-11-12"}]})
     assert two["text"] == "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй" and two["service_ids"] == [7, 9]
     assert two["amount"] == "нийт 2 үйлчилгээ · 80 000₮ · Үнэ оруулаагүй: 1"
+    assert two["need_price"] == []  # saved before Airtable task 3: paid without a price, as before
+    new = logic.unpaid_notice({"history": [{"id": 9, "payment_status": "unpaid", "price_mnt": None, "payer": "driver",
+                                            "service_date": "2026-12-28"}]})
+    assert new["need_price"] == [(9, "2026-12-28")]
 
 
 def test_receivable_tiles_and_rows():

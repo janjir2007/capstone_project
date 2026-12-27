@@ -20,7 +20,8 @@ import pytest
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from backend.common.input_checks import APPROVER_NEEDED, NO_CONTRACT, PHONE_NEEDED, PHONE_WRONG
+from backend.common.input_checks import (APPROVER_NEEDED, NO_CONTRACT, PAID_NEEDS_PRICE, PHONE_NEEDED, PHONE_WRONG,
+                                        PRICE_NEEDED)
 from frontend import api_client, common, logic  # noqa: E402
 
 APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
@@ -378,6 +379,13 @@ def _no_phone(service: dict, debt: bool, driver_phone: str | None) -> httpx.Resp
     return None
 
 
+def _no_price(service: dict, paid: bool, price: int | None, message: str) -> httpx.Response | None:
+    """422 price_needed like the API: a new service is never paid without a price."""
+    if paid and price is None and service.get("payer"):
+        return httpx.Response(422, json={"detail": {"code": "price_needed", "message": message}})
+    return None
+
+
 def _fake_payment(self: "FakeApi", sid: int, action: str, driver_phone: str | None = None) -> httpx.Response:
     """POST /services/{id}/payment (simplified rule: undo -> pending)."""
     if action not in ("paid", "unpaid", "undo_paid"):
@@ -386,6 +394,8 @@ def _fake_payment(self: "FakeApi", sid: int, action: str, driver_phone: str | No
     if error is not None:
         return error
     if refused := _no_phone(service, action != "paid", driver_phone):
+        return refused
+    if refused := _no_price(service, action == "paid", service.get("price_mnt"), PRICE_NEEDED):
         return refused
     self.payments.append((sid, action))
     if action == "paid":
@@ -406,6 +416,8 @@ def _fake_price(self: "FakeApi", sid: int, price_mnt: int | None, driver_phone: 
         return error
     if refused := _no_phone(service, price != 0 and service["payment_status"] != "paid" or (
             service.get("price_mnt") == 0 and price != 0 and not service.get("paid_at")), driver_phone):
+        return refused
+    if refused := _no_price(service, bool(service.get("paid_at")), price, PAID_NEEDS_PRICE):
         return refused
     self.prices.append((sid, price))
     service["price_mnt"] = price
@@ -2790,6 +2802,20 @@ def test_browser_is_told_that_the_driver_pays(fake_api) -> None:
     assert sent.set_value and list(sent.raw_values) == ["Жолооч"]
 
 
+def test_a_redraw_never_clears_a_choice_in_the_browser(fake_api) -> None:
+    """Writing None on every redraw reached the browser after a quick tap and cleared it (found in a real browser)."""
+    fake_api.contracts = [CONTRACT]
+    at = known_truck_form(fake_api).run()
+    assert not at.segmented_control(key="f_paid").proto.set_value
+    at = choose_paid(at, "unpaid")
+    at.segmented_control(key="f_payer").set_value("company").run()
+    at.run()
+    assert not at.selectbox(key="f_payer_company_id").proto.set_value
+    at.segmented_control(key="f_payer").set_value(None).run()
+    at.run()
+    assert not at.segmented_control(key="f_payer").proto.set_value
+
+
 def test_payment_must_be_chosen(fake_api) -> None:
     at = known_truck_form(fake_api)
     choice = at.segmented_control(key="f_paid")
@@ -2997,3 +3023,84 @@ def test_old_service_shows_no_payer(fake_api) -> None:
     assert "Төлөгч" not in html_blocks(at)
     click(on(undo_button(at), CARD), "Тийм, буцаах")
     assert fake_api.payments == [(1, "undo_paid")]
+
+
+# --- a new service is never «Төлсөн» without a price ------------------------------------------
+
+
+def unpaid_no_price(fake: FakeApi, **extra: Any) -> dict:
+    """A truck whose latest service is new, «Авлага», and has no price."""
+    return paid_without_phone(fake, **{"price_mnt": None, "payment_status": "unpaid", "paid_at": None,
+                                       "driver_phone": "99110001", **extra})
+
+
+def test_card_paid_asks_for_the_price_first(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    assert PRICE_NEEDED in texts(at.error) and logic.PRICE_THEN_PAID in html_blocks(at)
+    assert fake_api.payments == [] and pay_buttons(at) == []           # only the price is asked now
+    at = save_price(on(at, CARD))                                      # still empty: nothing is cleared or paid
+    assert PRICE_NEEDED in texts(at.error) and fake_api.prices == fake_api.payments == []
+    at = save_price(on(at, CARD), "555")
+    assert fake_api.prices == [(1, 555_000)] and fake_api.payments == [(1, "paid")]
+    assert logic.PAYMENT_DONE["paid"] in texts(at.success) and pay_buttons(at) == ["Буцаах"]
+    assert "pay_price_card" not in keys(at.text_input)
+
+
+def test_card_price_first_keeps_the_low_price_question(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    at = save_price(on(at, CARD), "85000")
+    assert fake_api.prices == fake_api.payments == [] and at.warning
+    on(at, CARD).button(key="pay_price_ok_card").click().run()
+    assert fake_api.prices == [(1, 85_000)] and fake_api.payments == [(1, "paid")]
+
+
+def test_card_price_first_cancel_and_free_job(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    at = on(at, CARD).button(key="pay_price_cancel_card").click().run()
+    assert pay_buttons(at) == ["Төлсөн"] and fake_api.prices == fake_api.payments == []
+    at = on(at, CARD).button(key="pay_paid_card").click().run()
+    at = save_price(on(at, CARD), "0")                                 # free: «Төлсөн» by itself
+    assert fake_api.prices == [(1, 0)] and fake_api.payments == [] and not at.error
+
+
+def test_card_price_of_a_paid_service_cannot_be_removed(fake_api) -> None:
+    paid_without_phone(fake_api)
+    at = click(on(open_card(), CARD), "Үнэ засах")
+    at = save_price(on(at, CARD), "")
+    assert PAID_NEEDS_PRICE in texts(at.error) and fake_api.prices == []
+
+
+def test_card_old_service_without_a_price_is_paid_at_once(fake_api) -> None:
+    unpaid_no_price(fake_api, payer=None)
+    on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    assert fake_api.payments == [(1, "paid")]
+
+
+def test_plate_screen_asks_every_missing_price_before_paying(fake_api) -> None:
+    """Three debts, two new ones without a price: nothing is paid until both prices are known."""
+    unpaid_no_price(fake_api, price_mnt=80000)
+    for sid, day in ((2, "2026-10-02"), (3, "2026-10-03")):
+        fake_api._add_service(1, {"service_date": day, "odometer_km": 200000 + sid, "oil_grade": "10W-40", "liters": 32.0})
+        set_payment(fake_api, sid, "unpaid", None, payer="driver", driver_phone="99110001")
+    at = click(on(plate_screen(fake_api), RECORD), "Төлсөн")
+    assert logic.price_first_text("2026-10-02") in html_blocks(at) and fake_api.payments == []
+    assert "btn_unpaid_paid" not in {b.key for b in at.button}
+    at.text_input(key="pay_price_plate").set_value("555").run()
+    at = on(at, RECORD).button(key="pay_price_save_plate").click().run()
+    assert logic.price_first_text("2026-10-03") in html_blocks(at)
+    assert at.text_input(key="pay_price_plate").value == "" and fake_api.payments == []
+    at.text_input(key="pay_price_plate").set_value("0").run()
+    at = on(at, RECORD).button(key="pay_price_save_plate").click().run()
+    assert fake_api.prices == [(2, 555_000), (3, 0)]
+    assert fake_api.payments == [(1, "paid"), (2, "paid")]             # 3 is free: nothing to pay
+    assert "Төлбөр бүртгэгдлээ." in texts(at.success) and "төлөгдөөгүй" not in html_blocks(at)
+
+
+def test_plate_screen_price_cancel_pays_nothing(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = click(on(plate_screen(fake_api), RECORD), "Төлсөн")
+    at = on(at, RECORD).button(key="pay_price_cancel_plate").click().run()
+    assert at.button(key="btn_unpaid_paid").label == "Төлсөн" and fake_api.prices == fake_api.payments == []

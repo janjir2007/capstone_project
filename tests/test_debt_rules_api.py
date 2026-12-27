@@ -157,6 +157,38 @@ def test_a_saved_phone_is_never_replaced(client: TestClient, pg: Connection) -> 
     assert done["driver_phone"] == "99110009"
 
 
+def test_no_price_cannot_be_marked_paid_later(client: TestClient, pg: Connection) -> None:  # noqa: F811
+    s = post(client)
+    url = f"/services/{s['id']}"
+    r = client.post(f"{url}/payment", json={"action": "paid"})
+    assert (r.status_code, r.json()["detail"]) == (422, {"code": "price_needed", "message": C.PRICE_NEEDED})
+    assert client.get(f"/vehicles/{s['vehicle_id']}").json()["last_service"]["payment_status"] == "pending"
+    assert client.post(f"{url}/payment", json={"action": "unpaid"}).status_code == 200  # «Авлага» needs no price
+    assert client.put(f"{url}/price", json={"price_mnt": 80000}).status_code == 200
+    assert client.post(f"{url}/payment", json={"action": "paid"}).json()["payment_status"] == "paid"
+
+
+def test_price_of_a_paid_service_cannot_be_removed(client: TestClient, pg: Connection) -> None:  # noqa: F811
+    """Otherwise: price, «Төлсөн», price away = paid without an amount."""
+    s = post(client, price_mnt=80000, paid=True)
+    url = f"/services/{s['id']}"
+    r = client.put(f"{url}/price", json={"price_mnt": None})
+    assert (r.status_code, r.json()["detail"]) == (422, {"code": "price_needed", "message": C.PAID_NEEDS_PRICE})
+    kept = client.get(f"/vehicles/{s['vehicle_id']}").json()["last_service"]
+    assert (kept["price_mnt"], kept["payment_status"]) == (80000, "paid")
+    assert client.put(f"{url}/price", json={"price_mnt": 90000}).status_code == 200
+    client.post(f"{url}/payment", json={"action": "undo_paid"})
+    assert client.put(f"{url}/price", json={"price_mnt": None}).status_code == 200  # not paid: fine
+
+
+def test_old_service_without_a_price_can_be_marked_paid(client: TestClient, pg: Connection) -> None:  # noqa: F811
+    sid = old_service(pg, price_mnt=None)
+    assert client.post(f"/services/{sid}/payment", json={"action": "paid"}).json()["payment_status"] == "paid"
+    for price in (80000, None):
+        r = client.put(f"/services/{sid}/price", json={"price_mnt": price})
+        assert r.status_code == 200 and r.json()["payment_status"] == "paid"
+
+
 def test_old_service_without_a_phone_works_as_before(client: TestClient, pg: Connection) -> None:  # noqa: F811
     sid = old_service(pg)
     shown = next(s for s in client.get("/vehicles/1").json()["history"] if s["id"] == sid)

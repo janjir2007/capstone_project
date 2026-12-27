@@ -25,6 +25,10 @@ same mistakes as a last guard. Services saved before this task are marked as suc
 5. One line above «Хадгалах» says who pays and how much. A wrong payer is corrected on the server with
    `backend.tools.fix_payer`: it only previews without `--yes`, and keeps the old values in `payer_changes`.
 
+6. (Added after the review.) A new service without a price cannot be marked «Төлсөн» later either: the card, the
+   dashboard and the plate screen ask for the price first, and the API refuses it (`price_needed`). The price of a
+   paid service cannot be cleared, or the rule could be walked around. Old services keep today's behaviour.
+
 Also different from the text below: the endpoint is `GET /companies/with-contract`.
 Found in a real browser: the chosen «Жолооч» did not reach the browser (AppTest cannot see this); fixed with a test.
 
