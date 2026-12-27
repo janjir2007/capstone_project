@@ -934,6 +934,9 @@ Rollback: `git checkout <commit from step 1>`, then repeat build, `up -d` and st
 
 ## 16. Airtable tasks 1 + 2: deploy, cleanup, going back (migration 014)
 
+**Done on 2026-12-27:** server on `0459abd`; cleanup changed 7 km, 2 prices and 19 plates; 64 services. Do not run the
+cleanup again. The steps stay here for going back.
+
 Do the steps in order, one at a time. If a result differs from "You should see", stop. Pick a quiet time, not
 03:00-04:00 (backup time). The app may stop for about a minute in step 5. `<server login>` and `<old commit>` are
 placeholders: never write the real login, an address, a password or a plate in this file.
