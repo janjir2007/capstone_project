@@ -5,5 +5,8 @@
 !requirements-ui.txt
 !src/__init__.py
 !src/ui/
+!src/common/__init__.py
+!src/common/plates.py
+!src/common/input_checks.py
 src/ui/**/__pycache__
 src/ui/Dockerfile*

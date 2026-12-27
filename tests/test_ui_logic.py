@@ -290,27 +290,35 @@ def test_target_text() -> None:
 def test_last_odometer_skips_engine_hours_only_services() -> None:
     hours_only = {**SERVICE, "odometer_km": None, "engine_hours": 1200.0}
     older = {**SERVICE, "odometer_km": 190000}
-    assert logic.last_odometer({"history": [hours_only, SERVICE, older]}) == 205000
-    assert logic.last_odometer({"history": [hours_only]}) is None
-    assert logic.last_odometer(None) is None
+    assert logic.last_odometer_service({"history": [hours_only, SERVICE, older]}) == SERVICE
+    assert logic.last_odometer_service({"history": [hours_only]}) is None
+    assert logic.last_odometer_service(None) is None
 
 
-def test_odometer_question_shows_both_numbers() -> None:
-    assert logic.odometer_question(20500, 205000) == "Гүйлт зөв үү? Өмнөх: 205 000 км · одоо: 20 500 км"
-
-
-@pytest.mark.parametrize(("new_km", "last_km", "warns"), [
-    (210000, 205000, False),  # higher: fine
-    (205000, 205000, True),   # same: must be higher
-    (20500, 205000, True),    # a digit missing
-    (None, 205000, False),    # not typed yet
-    (150000, None, False),    # nothing to compare (new truck / mine truck)
+@pytest.mark.parametrize(("new_km", "day", "asked"), [
+    (210000, "2026-10-20", False),   # higher: fine
+    (205000, "2026-10-20", True),    # same: must be higher
+    (205000, "SAME", False),         # a second service on the same day
+    (20500, "2026-10-20", True),     # a digit missing
+    (None, "2026-10-20", False),     # not typed yet
+    (1111111, "2026-10-20", False),  # impossible: an error of its own, not a question
 ])
-def test_odometer_warning(new_km, last_km, warns) -> None:
-    warning = logic.odometer_warning(new_km, last_km)
-    assert (warning is not None) == warns
-    if warns:
-        assert "205 000 км" in warning
+def test_odometer_question(new_km, day, asked) -> None:
+    today = date.fromisoformat(SERVICE["service_date"] if day == "SAME" else day)
+    question = logic.odometer_question(new_km, {"history": [SERVICE]}, today)
+    assert (question is not None) == asked
+    if asked:
+        assert "Өмнөх км 205 000 байсан" in question
+
+
+def test_odometer_question_has_nothing_to_compare() -> None:
+    assert logic.odometer_question(5, None) is None                                                 # new truck
+    assert logic.odometer_question(5, {"history": [{**SERVICE, "odometer_km": None}]}) is None      # mine truck
+
+
+@pytest.mark.parametrize(("typed", "noted"), [("1234 УБА", False), ("1234ЗАВ", False), ("HAA", True), (" - ", True)])
+def test_plate_shape_note(typed, noted) -> None:
+    assert (logic.plate_shape_note(typed) is not None) == noted
 
 
 # --- error messages --------------------------------------------------------------------

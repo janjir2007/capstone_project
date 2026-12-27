@@ -3,13 +3,16 @@ request payload, error messages. No Streamlit, no network — easy to test.
 
 Business rules are enforced by the API (docs/api_contract.md). The checks in
 `build_service_payload` only catch obvious gaps early, with a Mongolian
-message; the API stays the source of truth. Plate and phone normalization are
+message; the API stays the source of truth. The km / price / plate checks are shared
+with the API (src/common/input_checks.py). Plate and phone normalization are
 NOT repeated here (they live in the backend / src/common/plates.py).
 """
 
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
+
+from src.common.input_checks import clean_plate, odometer_problem, price_suggestion
 
 # --- Labels (UI text in Mongolian) ------------------------------------------
 
@@ -154,26 +157,39 @@ def target_text(service: dict | None) -> str:
     return format_number((service or {}).get("target_km"), "км")
 
 
-def last_odometer(card: dict | None) -> int | None:
-    """Newest odometer reading of a truck (history is newest first); skips engine-hours-only services."""
-    for service in (card or {}).get("history") or []:
-        if service.get("odometer_km") is not None:
-            return int(service["odometer_km"])
-    return None
+def last_odometer_service(card: dict | None) -> dict | None:
+    """Newest service with an odometer (history is newest first); skips engine-hours-only services."""
+    return next((s for s in (card or {}).get("history") or [] if s.get("odometer_km") is not None), None)
 
 
-def odometer_warning(new_km: float | int | None, last_km: int | None) -> str | None:
-    """Task 9.5a: warning when the new odometer is NOT higher than the last one (typo, or a replaced
-    meter). Only a warning: the oil changer may still save. None when fine or nothing to compare."""
-    if new_km is None or last_km is None or new_km > last_km:
+def odometer_question(new_km: float | int | None, card: dict | None, today: date | None = None) -> str | None:
+    """The text above «Тоолуур солисон» when the new km is not higher than the truck's last one (a typo,
+    or a replaced meter). None = nothing to ask: fine, nothing to compare, or an impossible km (that one
+    is an error in build_service_payload, with no way past it)."""
+    last = last_odometer_service(card)
+    if new_km is None or last is None or odometer_problem(int(new_km)):
         return None
-    return (f"Гүйлт өмнөхөөсөө ({format_number(last_km, 'км')}) их байх ёстой. "
-            "Зөв эсэхийг шалгана уу.")
+    same_day = str(last.get("service_date"))[:10] == (today or datetime.now(UB).date()).isoformat()
+    return odometer_problem(int(new_km), int(last["odometer_km"]), same_day=same_day)
 
 
-def odometer_question(new_km: float | int, last_km: int) -> str:
-    """The question above «Ингээд хадгалах»: both numbers, so a missing digit is easy to see."""
-    return f"Гүйлт зөв үү? Өмнөх: {format_number(last_km, 'км')} · одоо: {format_number(new_km, 'км')}"
+def plate_shape_note(typed: str) -> str | None:
+    """Orange note for a plate that is not 4 digits + 3 letters; it never blocks (some real plates differ)."""
+    try:
+        good = clean_plate(typed)[1]
+    except ValueError:  # only spaces / dashes
+        good = False
+    return None if good else "4 тоо, 3 үсэг байх ёстой"
+
+
+def shown_identifier(identifier_type: str, identifier: str) -> str:
+    """The plate as it will be saved (capital Cyrillic: "HAA" -> «НАА»); a fleet number as typed."""
+    if identifier_type != "plate":
+        return identifier
+    try:
+        return clean_plate(identifier)[0]
+    except ValueError:
+        return identifier
 
 
 def oil_pair_text(last_service: dict | None, usual_liters: float | None) -> str:
@@ -812,6 +828,9 @@ def build_service_payload(
         errors.append("Компанийн нэр (эсвэл эзэмшигч) оруулна уу.")
     if odometer is None and hours is None:
         errors.append("Гүйлт (км) эсвэл моторын цагийн аль нэгийг оруулна уу.")
+    km_problem = None if odometer is None else odometer_problem(int(odometer))
+    if km_problem:
+        errors.append(km_problem)
     if not oil_grade:
         errors.append("Тосны төрөл оруулна уу.")
     if liters is None or liters <= 0:
@@ -1113,6 +1132,20 @@ def parse_price(raw: Any) -> tuple[int | None, str | None]:
     if value > MAX_PRICE_MNT:
         return None, PRICE_TOO_BIG
     return value, None
+
+
+def short_price_question(price: int | None) -> dict[str, Any] | None:
+    """A price typed without its last zeros (1224) -> {value, suggested, text}; None = nothing to ask.
+    The same question on the record form and on the truck card / dashboard price field."""
+    suggested = price_suggestion(price)
+    if suggested is None:
+        return None
+    return {"value": price, "suggested": suggested, "text": f"{money_text(suggested)} гэж бичих гэсэн үү?"}
+
+
+def price_kept_label(price: int) -> str:
+    """The third answer to that question: the low price is right as typed."""
+    return f"Үгүй, {money_text(price)} зөв"
 
 
 def price_input_text(value: int | None) -> str:

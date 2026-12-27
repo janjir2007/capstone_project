@@ -23,11 +23,16 @@ Steps (st.session_state["rec_step"]):
     oil grade (15W-40 · 10W-40 · 20W-50 · «Бусад»; default = last service, else 15W-40), liters
     stepper; «Жолооч» = name + phone.
   9.5a: no destination question any more (the DB columns and old values stay). Odometer not higher
-  than the last one -> orange note under the field and, on «Хадгалах», «Гүйлт зөв үү?» with
-  «Ингээд хадгалах» / «Гүйлтээ засах» (a warning, not a block: meters do get replaced).
-  «Хадгалах» -> POST /services; 409 duplicate -> «Ингээд хадгалах» (force=true).
-  9.16b: optional «Нийт үнэ (₮)» in «Энэ удаа» (both layouts): typed as text, spaced by thousands when
-  the field is left ("85000" -> "85 000"), sent as price_mnt; never pre-filled.
+  than the last one -> orange note under the field and a question on «Хадгалах» (below).
+  «Хадгалах» -> POST /services; 409 (this truck already has a service today, nothing
+  saved) -> «Энэ хоёр дахь үйлчилгээ юу?»: «Тийм, хоёр дахь үйлчилгээ» sends the form again with force=true.
+  9.16b: optional «Нийт үнэ (₮)» in «Энэ удаа» (both layouts): typed as text, sent as price_mnt; never
+  pre-filled. The amount is shown large under the field while typing.
+  Airtable task 1 (rules: src/common/input_checks.py): «Хадгалах» may first ask (rec_ask), one question
+  at a time: a km not higher than the last one -> «Тоолуур солисон» / «Гүйлтээ засах»; a price without
+  its last zeros -> «Тийм» (x1000) / «Үнэ засах» / «Үгүй, … зөв». An answer counts only for the value it
+  was given for (rec_km_ok, rec_price_ok). An impossible km is an error. A plate is shown as it is saved
+  (capital Cyrillic); a new one of another shape than 4 digits + 3 letters gets a note.
 - success: «Хадгалагдлаа» (+ 9.16b «Үнэ: 85 000₮ · Хүлээгдэж байна») -> «Дараагийн машин» / «Машины карт үзэх».
 - 9.16b plate screen: a known truck with an «Авлага» service gets a warning ABOVE the buttons:
   «Өмнөх үйлчилгээ ({date}) төлөгдөөгүй» + amount, «Төлсөн» (POST /services/{id}/payment paid for each
@@ -44,8 +49,10 @@ import html
 
 import streamlit as st
 
+from src.common.input_checks import odometer_problem
 from src.ui import api_client, common, logic, native_camera
 
+ANSWERS = ("rec_ask", "rec_km_ok", "rec_price_ok")  # the open question + the values already confirmed
 NEW_VEHICLE = -1  # option in the "which company?" radio for fleet numbers
 STEP = "rec_step"
 # Fields typed/kept as they are; oil grade and model go through a choice widget (T6).
@@ -86,7 +93,7 @@ def _form_values() -> dict:
 
 def _reset() -> None:
     """Forget the current truck (and its photo); start again at the camera."""
-    for key in ("rec_checked", "rec_choice", "rec_dup", "rec_odo", "rec_saved", "rec_manual", "rec_photo", "rec_photo_name",
+    for key in ("rec_checked", "rec_choice", "rec_dup", *ANSWERS, "rec_saved", "rec_manual", "rec_photo", "rec_photo_name",
                 "rec_box", "rec_recognized", "rec_read", "rec_read_plate", "rec_photo_size", "rec_photo_error",
                 "rec_status", "rec_unpaid_dismissed", "rec_unpaid_msg"):
         st.session_state.pop(key, None)
@@ -107,11 +114,11 @@ def _selected_card() -> dict | None:
 
 
 def _set_checked(identifier_type: str, identifier: str, matches: list[dict]) -> None:
-    st.session_state["rec_checked"] = {"identifier_type": identifier_type, "identifier": identifier,
-                                       "matches": matches}
+    st.session_state["rec_checked"] = {"identifier_type": identifier_type, "matches": matches,
+                                       "identifier": logic.shown_identifier(identifier_type, identifier)}
     st.session_state["rec_choice"] = 0 if matches else NEW_VEHICLE
-    st.session_state.pop("rec_dup", None)
-    st.session_state.pop("rec_odo", None)
+    for key in ("rec_dup", *ANSWERS):
+        st.session_state.pop(key, None)
 
 
 def _lookup(identifier_type: str, identifier: str, from_photo: bool = False) -> None:
@@ -284,7 +291,7 @@ def _send(payload: dict, force: bool) -> None:
     try:
         result = api_client.create_service(payload, force=force)
     except api_client.DuplicateService as exc:
-        st.session_state["rec_dup"] = {"payload": payload, "existing_id": exc.existing_service_id}
+        st.session_state["rec_dup"] = {"existing_id": exc.existing_service_id}
         return
     except api_client.ApiError as exc:
         for message in logic.error_messages(exc.status, exc.detail):
@@ -299,10 +306,23 @@ def _send(payload: dict, force: bool) -> None:
     _goto("success")
 
 
-def on_save(odometer_checked: bool = False) -> None:
-    """«Хадгалах»: check the form, then POST. odometer_checked=True = «Ингээд хадгалах» after the
-    odometer warning (the form is read again, so an edit made meanwhile is what gets saved)."""
-    st.session_state.pop("rec_odo", None)
+def _question(payload: dict, card: dict | None) -> dict | None:
+    """What to ask before saving, or None: {kind, value, text}. A value already confirmed is not asked again."""
+    km, price = payload.get("odometer_km"), payload.get("price_mnt")
+    km_text = logic.odometer_question(km, card)
+    if km_text and st.session_state.get("rec_km_ok") != km:
+        return {"kind": "km", "value": km, "text": km_text}
+    short = logic.short_price_question(price)
+    if short and st.session_state.get("rec_price_ok") != price:
+        return {"kind": "price", **short}
+    return None
+
+
+def on_save(second_service: bool = False) -> None:
+    """«Хадгалах»: check the form, ask if something looks wrong, then POST. The answers call this again,
+    so the form is always read as it is now. second_service = «Тийм, хоёр дахь үйлчилгээ» was pressed."""
+    for key in ("rec_ask", "rec_dup"):
+        st.session_state.pop(key, None)
     checked = st.session_state.get("rec_checked") or {}
     card = _selected_card()
     form = _form_values()
@@ -318,22 +338,30 @@ def on_save(odometer_checked: bool = False) -> None:
         for message in errors:
             _say("error", message)
         return
-    last_km = logic.last_odometer(card)
-    if not odometer_checked and logic.odometer_warning(form.get("odometer_km"), last_km):
-        # ask first (_save_buttons); nothing sent yet
-        st.session_state["rec_odo"] = logic.odometer_question(form["odometer_km"], last_km)
+    question = _question(payload, card)
+    if question:  # _save_buttons shows it; nothing sent yet
+        st.session_state["rec_ask"] = question
         return
-    _send(payload, force=False)
+    if logic.odometer_question(payload.get("odometer_km"), card):  # confirmed: the meter was replaced
+        payload["odometer_replaced"] = True
+    _send(payload, force=second_service)
 
 
-def on_cancel_odo() -> None:
-    st.session_state.pop("rec_odo", None)
+def on_value_ok(kind: str, value: int) -> None:
+    """«Тоолуур солисон» / «Үгүй, … зөв»: this km / price is right as typed."""
+    st.session_state[f"rec_{kind}_ok"] = value
+    on_save()
 
 
-def on_force() -> None:
-    dup = st.session_state.get("rec_dup")
-    if dup:
-        _send(dup["payload"], force=True)
+def on_price_suggested(typed: int, suggested: int) -> None:
+    """«Тийм»: put the suggested price in the field and save (not if the price was edited meanwhile)."""
+    if logic.parse_price(st.session_state.get("f_price_mnt"))[0] == typed:
+        st.session_state["f_price_mnt"] = logic.price_input_text(suggested)
+    on_save()
+
+
+def on_cancel_ask() -> None:
+    st.session_state.pop("rec_ask", None)
 
 
 def on_cancel_dup() -> None:
@@ -376,12 +404,20 @@ def _meter_inputs(is_fleet: bool, card: dict | None, label: str, show_prev: bool
     st.number_input(label, min_value=0, step=1000, key="f_odometer_km", placeholder="Одоогийн км")
     if show_prev and last.get("odometer_km") is not None:
         common.html_block(f'<div class="sub-note">Өмнөх: {logic.format_number(last["odometer_km"], "км")}</div>')
-    warning = logic.odometer_warning(st.session_state.get("f_odometer_km"), logic.last_odometer(card))
-    if warning:  # 9.5a: shown while typing; «Хадгалах» asks again before saving
+    km = st.session_state.get("f_odometer_km")
+    warning = None if km is None else odometer_problem(int(km)) or logic.odometer_question(km, card)
+    if warning:  # shown as soon as the field is left; «Хадгалах» refuses or asks
         common.html_block(f'<div class="warn-note">{html.escape(warning)}</div>')
     if is_fleet or last.get("engine_hours") is not None:
         st.number_input("Моторын цаг", min_value=0.0, step=0.1, format="%.1f", key="f_engine_hours",
                         placeholder="мото цаг")
+
+
+def _shape_note(plate: str) -> None:
+    """Orange note under a NEW plate that is not 4 digits + 3 letters."""
+    note = logic.plate_shape_note(plate)
+    if note:
+        common.html_block(f'<div class="warn-note">{note}</div>')
 
 
 def _oil_inputs() -> None:
@@ -401,20 +437,16 @@ def _liters_input(card: dict | None) -> None:
                         label_visibility="collapsed", width=170)
 
 
-def _format_price() -> None:
-    """When the price field is left: "85000" -> "85 000" (a wrong value stays as typed, with its note)."""
-    value, error = logic.parse_price(st.session_state.get("f_price_mnt"))
-    if error is None:
-        st.session_state["f_price_mnt"] = logic.price_input_text(value)
-
-
 def _price_input() -> None:
-    """9.16b: «Нийт үнэ (₮)», optional; whole tugrik, thousands spaced."""
-    st.text_input("Нийт үнэ (₮)", key="f_price_mnt", placeholder="Жишээ нь 85 000", on_change=_format_price,
+    """9.16b: «Нийт үнэ (₮)», optional; whole tugrik. live: the amount below follows the typing (the field
+    itself is not rewritten: that could move the cursor)."""
+    st.text_input("Нийт үнэ (₮)", key="f_price_mnt", placeholder="Жишээ нь 850 000", live="400ms",
                   help="Заавал биш. Үнэ 0 бол «Төлсөн» болно.")
-    _, error = logic.parse_price(st.session_state.get("f_price_mnt"))
+    value, error = logic.parse_price(st.session_state.get("f_price_mnt"))
     if error:
         common.html_block(f'<div class="warn-note">{html.escape(error)}</div>')
+    elif value is not None:
+        common.html_block(f'<div class="price-big">{logic.money_text(value)}</div>')
 
 
 def _driver_inputs() -> None:
@@ -422,18 +454,37 @@ def _driver_inputs() -> None:
     st.text_input("Утас", key="f_driver_phone", placeholder="9911 2233")
 
 
+def _open_question() -> dict | None:
+    """The question to show, or None; dropped when its km / price was edited after it was asked."""
+    ask = st.session_state.get("rec_ask")
+    if ask is None:
+        return None
+    now = (st.session_state.get("f_odometer_km") if ask["kind"] == "km"
+           else logic.parse_price(st.session_state.get("f_price_mnt"))[0])
+    if now != ask["value"]:
+        on_cancel_ask()
+        return None
+    return ask
+
+
 def _save_buttons() -> None:
     dup = st.session_state.get("rec_dup")
-    odo = st.session_state.get("rec_odo")
-    if odo:
-        st.warning(odo)
-        st.button("Ингээд хадгалах", key="btn_save_odo", on_click=on_save, args=(True,), type="primary",
-                  width="stretch")
-        st.button("Гүйлтээ засах", key="btn_odo_fix", on_click=on_cancel_odo, width="stretch")
+    ask = _open_question()
+    if ask and ask["kind"] == "km":
+        st.warning(ask["text"])
+        st.button("Тоолуур солисон", key="btn_km_ok", on_click=on_value_ok, args=("km", ask["value"]), width="stretch")
+        st.button("Гүйлтээ засах", key="btn_km_fix", on_click=on_cancel_ask, type="primary", width="stretch")
+    elif ask:
+        st.warning(ask["text"])
+        st.button("Тийм", key="btn_price_yes", on_click=on_price_suggested, args=(ask["value"], ask["suggested"]),
+                  type="primary", width="stretch")
+        st.button("Үнэ засах", key="btn_price_fix", on_click=on_cancel_ask, width="stretch")
+        st.button(logic.price_kept_label(ask["value"]), key="btn_price_ok", on_click=on_value_ok,
+                  args=("price", ask["value"]), width="stretch")
     elif dup:
         ref = f" (№{dup['existing_id']})" if dup.get("existing_id") else ""
-        st.warning(f"Энэ машинд өнөөдөр үйлчилгээ аль хэдийн бүртгэгдсэн байна{ref}. Дахин хадгалах уу?")
-        st.button("Ингээд хадгалах", key="btn_save_force", on_click=on_force, type="primary", width="stretch")
+        st.warning(f"Энэ машиныг өнөөдөр аль хэдийн бүртгэсэн{ref}. Энэ хоёр дахь үйлчилгээ юу?")
+        st.button("Тийм, хоёр дахь үйлчилгээ", key="btn_save_force", on_click=on_save, args=(True,), width="stretch")
         st.button("Болих", on_click=on_cancel_dup, width="stretch")
     else:
         st.button("Хадгалах", key="btn_save", on_click=on_save, type="primary", width="stretch")
@@ -496,6 +547,8 @@ def form_full(card: dict | None, checked: dict) -> None:
                 f'<div class="vh-id">{html.escape(checked["identifier"])}</div>'
                 f'<div class="vh-sub">{status}</div></div></div>')
             st.button("Засах", key="btn_wrong", on_click=on_wrong, type="tertiary")
+        if is_new and not is_fleet:
+            _shape_note(checked["identifier"])
     _photo_preview()
 
     if is_new:
@@ -563,7 +616,9 @@ elif step == "result":
         # follows the typing; 300–500 ms is Streamlit's advice when each commit calls an API.
         st.text_input("Парк дугаар" if is_fleet else "Улсын дугаар", key="rec_manual", live="400ms",
                       placeholder="HT-12" if is_fleet else "1234 УБА")
-        if not is_fleet and read != "read":
+        if not is_fleet and plate_status is not None and plate_status[0] == "new":
+            _shape_note(st.session_state["rec_manual"])
+        elif not is_fleet and read != "read":
             common.html_block('<div class="sub-note" style="margin-top:0">4 тоо + 3 үсэг</div>')
     if st.session_state.get(common.DIAG):  # 8.4 / 8.4b phone check: size, or the browser's error
         for label, key in (("Зураг", "rec_photo_size"), ("Алдаа", "rec_photo_error")):

@@ -1,6 +1,6 @@
 # API contract — data, model and reminder endpoints (tasks 4.2, 4.2b, 4.3, 4.4)
 
-- **Version:** 0.22 (task 9.16b-2, 2026-11-11) · **Owner:** Backend Engineer
+- **Version:** 0.23 (Airtable task 1, 2026-12-27) · **Owner:** Backend Engineer
 - Extends PROJECT_STATE §8 "API contract" with exact fields. The live, always
   current version is the OpenAPI page of the running API: `http://localhost:8000/docs`.
 - Field names follow [`data_dictionary.md`](data_dictionary.md). Code:
@@ -211,11 +211,12 @@ Body:
 | Field | Required | Rule |
 |---|---|---|
 | `identifier_type` | no | `plate` (default) or `fleet_no` |
-| `identifier` | **yes** | not blank |
+| `identifier` | **yes** | not blank. v0.23: a new plate is stored normalized («НАА» for a typed `HAA`); a fleet number as typed |
 | `company_name` | if the vehicle is new, and always for `fleet_no` | existing company with the same name **ignoring case and extra spaces** is reused (if old data has two, the oldest); else created with spacing cleaned, case kept. Ignored for an existing plate vehicle |
 | `vehicle_model` | no | used only when the vehicle is new |
 | `service_date` | no | default today; future date → 422 |
-| `odometer_km` / `engine_hours` | **at least one** | ≥ 0; hours 1 decimal |
+| `odometer_km` / `engine_hours` | **at least one** | ≥ 0; hours 1 decimal. v0.23: km of 5+ equal digits (`1111111`) or over 3 000 000 → 422; km not higher than the newest earlier service that has one → 422 (an equal km is fine when that service is from the same day). `detail` = Mongolian text |
+| `odometer_replaced` | no | v0.23, default `false`. `true` = the meter was replaced: a lower km is accepted (an impossible one is not). Not stored |
 | `oil_grade` | **yes** | not blank |
 | `liters` | **yes** | > 0, 1 decimal |
 | `destination_id` / `destination_raw` | no — **at most one** (v0.12, task 9.5a: was exactly one, D-033) | the app's form no longer asks; old records keep theirs. No destination → prediction falls back to `b0` (`unknown_destination`) |
@@ -528,3 +529,4 @@ The only API routes besides `/health` that Caddy makes public. Not used by the U
 | 0.20 | 2026-11-04 | Task 9.15a-2: Messenger km bot, **additive, off by default**. New `GET/POST /messenger/webhook` (public via Caddy, signed only) and `POST /reminders/{service_id}/messenger` (OTN, behind `MESSENGER_OTN_ENABLED`). `messenger_ready` in `GET /reminders/due` items. Reading `source` `messenger` now written; `flag_reason` + `plate_mismatch`; reminder `channel` + `messenger`. `DELETE /readings/{id}` also removes `messenger` readings. Settings `MESSENGER_ENABLED`, `MESSENGER_OTN_ENABLED`, `META_*`. Needs migration 011 (run `scripts.migrate` before the new API starts). KmCheck `message_mn` **unchanged** (the m.me text is 9.15a-3) |
 | 0.21 | 2026-11-05 | Task 9.15a-3: new `GET /readings/flagged`, `POST /readings/{id}/reviewed` (needs migration 012, `reviewed_at`). Reminder `message_mn` = TXT-1 B (2 SMS, no «Гео-Эксперт»). KmCheck `message_mn` with the m.me link when `MESSENGER_ENABLED=true` + `MESSENGER_PAGE_USERNAME` (new optional setting), else the dated text ending «Wolf Oil: {contact}». Bot reply for an unknown plate: «Энэ дугаар манай бүртгэлд олдсонгүй. … {contact} руу залгана уу.» |
 | 0.22 | 2026-11-11 | Task 9.16b-2: manual payment per service. Needs **migration 013** (`price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked`; run `scripts.migrate` before the new API starts). ServiceOut `payment_status` now the manual status (**meaning change**: + `pending`; null = saved before 013; `paid_later` / `unknown` no longer produced), `amount_due` = price while `unpaid`, `match_confidence` always null; new `price_mnt`, `paid_at`, `marked_unpaid_at`, `unpaid_since` (additive); also in the `POST /services` answer. `POST /services` + optional `price_mnt`. New `POST /services/{id}/payment`, `PUT /services/{id}/price`, `GET /payments/receivables`. `GET /vehicles/search?payment_status=` on the manual status (+ `pending`). New setting `PAYMENT_DUE_HOURS` (24). `GET /payments/unpaid` + `/sync-status` (Artlab) unchanged |
+| 0.23 | 2026-12-27 | Airtable task 1: `POST /services` checks the km (**stricter**: impossible or not higher than the last → 422) + new optional `odometer_replaced`; a new plate's `identifier` is stored normalized. No migration |

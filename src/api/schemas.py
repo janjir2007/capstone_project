@@ -84,6 +84,8 @@ class ServiceCreate(BaseModel):
     # Service
     service_date: date | None = Field(default=None, description="Default: today (Ulaanbaatar). Not in the future")
     odometer_km: int | None = Field(default=None, ge=0)
+    odometer_replaced: bool = Field(default=False, description="true = the meter was replaced, so odometer_km may be "
+                                                               "lower than the last one (v0.23; not stored)")
     engine_hours: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=1)
     oil_grade: RequiredText
     liters: Decimal = Field(gt=0, max_digits=5, decimal_places=1)

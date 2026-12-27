@@ -125,3 +125,4 @@ jobs:
         run: |
           docker run --rm ocp-api:ci python -c "import src.api.main, scripts.migrate, src.data.seed_demo; print('api imports ok')"
           docker run --rm ocp-ui:ci python -c "import streamlit; print('ui imports ok')"
+          docker run --rm -e PYTHONPATH=/app ocp-ui:ci python -c "import src.ui.logic, src.ui.api_client; print('ui code imports ok')"

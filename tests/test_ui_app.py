@@ -634,14 +634,14 @@ def test_new_vehicle_full_flow(fake_api) -> None:
     at = type_plate(run_app(RECORD), "0001 ТЕС")
     assert step(at) == "form"                                    # T9: no separate confirm step for a plate
     assert texts(at.title) == ["Үйлчилгээ бүртгэх"]
-    assert '<div class="vh-id">0001 ТЕС</div>' in html_blocks(at)
+    assert '<div class="vh-id">0001ТЕС</div>' in html_blocks(at)
     assert "Шинэ машин" in html_blocks(at)
     at = click(fill_new_vehicle(at), "Хадгалах")
     assert not at.exception, at.exception
     body, force = fake_api.posts[-1]
     assert force is False
     assert body == {
-        "identifier_type": "plate", "identifier": "0001 ТЕС", "oil_grade": "15W-40", "liters": 28.5,
+        "identifier_type": "plate", "identifier": "0001ТЕС", "oil_grade": "15W-40", "liters": 28.5,
         "company_name": "Тодорхойгүй", "vehicle_model": "Foton Auman", "odometer_km": 120000,
         "driver_name": "Тест Б.", "driver_phone": "99110099",
     }  # 9.5a: no destination / route
@@ -751,7 +751,7 @@ def test_unreadable_photo_shows_text_not_crash(fake_api, phone) -> None:
 def test_wrong_plate_goes_back_to_edit(fake_api) -> None:
     at = click(type_plate(run_app(RECORD), "0001 ТЕС"), "Засах")
     assert step(at) == "result"
-    assert at.text_input(key="rec_manual").value == "0001 ТЕС"
+    assert at.text_input(key="rec_manual").value == "0001ТЕС"
 
 
 def test_empty_form_shows_mongolian_errors_and_sends_nothing(fake_api) -> None:
@@ -761,22 +761,23 @@ def test_empty_form_shows_mongolian_errors_and_sends_nothing(fake_api) -> None:
     assert fake_api.posts == []
 
 
-def test_odometer_lower_than_last_warns_then_saves_on_confirm(fake_api) -> None:
-    """Task 9.5a: a new odometer not higher than the last one -> note under the field, and
-    «Хадгалах» asks first («Гүйлт зөв үү?»); «Ингээд хадгалах» saves it anyway."""
+def test_lower_odometer_saved_only_as_a_replaced_meter(fake_api) -> None:
+    """Airtable task 1: a km not higher than the last one -> note under the field, and «Хадгалах»
+    asks; «Тоолуур солисон» saves it with odometer_replaced."""
     seed_existing(fake_api)  # last odometer 200 000 km
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(20000).run()  # a digit missing
-    assert "Гүйлт өмнөхөөсөө (200 000 км) их байх ёстой" in html_blocks(at)
+    assert "Өмнөх км 200 000 байсан" in html_blocks(at)
     at = click(at, "Хадгалах")
-    assert "Гүйлт зөв үү? Өмнөх: 200 000 км · одоо: 20 000 км" in texts(at.warning)
+    assert any("Өмнөх км 200 000 байсан" in t for t in texts(at.warning))
     assert fake_api.posts == []                                    # nothing sent yet
-    at = click(at, "Ингээд хадгалах")
-    assert step(at) == "success" and fake_api.posts[-1][0]["odometer_km"] == 20000
-    assert fake_api.posts[-1][1] is False                          # not a duplicate override
+    at = click(at, "Тоолуур солисон")
+    body, force = fake_api.posts[-1]
+    assert step(at) == "success" and (body["odometer_km"], body["odometer_replaced"]) == (20000, True)
+    assert force is False                                          # not a duplicate override
 
 
-def test_odometer_warning_fix_and_save(fake_api) -> None:
+def test_odometer_fix_and_save(fake_api) -> None:
     """«Гүйлтээ засах» closes the question; a corrected (higher) odometer saves with no question."""
     seed_existing(fake_api)
     at = to_form(run_app(RECORD), "0002 ТЕС")
@@ -787,6 +788,54 @@ def test_odometer_warning_fix_and_save(fake_api) -> None:
     assert "их байх ёстой" not in html_blocks(at)
     at = click(at, "Хадгалах")
     assert step(at) == "success" and fake_api.posts[-1][0]["odometer_km"] == 201500
+    assert "odometer_replaced" not in fake_api.posts[-1][0]
+
+
+def test_impossible_odometer_has_no_way_past(fake_api) -> None:
+    seed_existing(fake_api)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(1111111).run()
+    assert "бодит биш" in html_blocks(at)                          # at once, under the field
+    at = click(at, "Хадгалах")
+    assert any("бодит биш" in t for t in texts(at.error)) and fake_api.posts == []
+    assert "Тоолуур солисон" not in [b.label for b in at.button]
+
+
+def test_replaced_meter_answer_counts_for_that_km_only(fake_api) -> None:
+    """Confirmed for 20 000, stopped by the price question, then the km is edited: asked again."""
+    seed_existing(fake_api)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(20000).run()
+    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at = click(click(at, "Хадгалах"), "Тоолуур солисон")
+    assert any("1 224 000₮ гэж бичих гэсэн үү?" in t for t in texts(at.warning))
+    at = click(at, "Үнэ засах")
+    at.number_input(key="f_odometer_km").set_value(3000).run()
+    at = click(at, "Хадгалах")
+    assert any("Өмнөх км" in t for t in texts(at.warning)) and fake_api.posts == []
+
+
+def test_km_edited_while_the_question_is_open(fake_api) -> None:
+    """The question belongs to the old km: it disappears, and «Хадгалах» checks the new one."""
+    seed_existing(fake_api)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(20000).run()
+    at = click(at, "Хадгалах")
+    at.number_input(key="f_odometer_km").set_value(210000).run()
+    assert not texts(at.warning)
+    at = click(at, "Хадгалах")
+    assert step(at) == "success" and "odometer_replaced" not in fake_api.posts[-1][0]
+
+
+def test_lower_km_and_short_price_both_asked_then_one_post(fake_api) -> None:
+    seed_existing(fake_api)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(20000).run()
+    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at = click(click(click(at, "Хадгалах"), "Тоолуур солисон"), "Тийм")
+    assert step(at) == "success" and len(fake_api.posts) == 1
+    body = fake_api.posts[0][0]
+    assert (body["odometer_km"], body["odometer_replaced"], body["price_mnt"]) == (20000, True, 1_224_000)
 
 
 def test_no_odometer_warning_for_new_or_mine_truck(fake_api) -> None:
@@ -800,18 +849,40 @@ def test_no_odometer_warning_for_new_or_mine_truck(fake_api) -> None:
     assert step(at) == "success"
 
 
+SECOND_SERVICE = "Тийм, хоёр дахь үйлчилгээ"
+
+
 def test_duplicate_then_force_save(fake_api) -> None:
     vehicle = seed_existing(fake_api)
     fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(210050).run()
     at = click(at, "Хадгалах")
-    assert any("аль хэдийн бүртгэгдсэн" in t for t in texts(at.warning))
+    assert any("өнөөдөр аль хэдийн бүртгэсэн" in t and "Энэ хоёр дахь үйлчилгээ юу?" in t for t in texts(at.warning))
     count = len(fake_api.services)
-    at = click(at, "Ингээд хадгалах")
+    assert count == 2                                              # nothing saved before the answer
+    at = click(at, SECOND_SERVICE)
     assert fake_api.posts[-1][1] is True
     assert len(fake_api.services) == count + 1
     assert step(at) == "success"
+
+
+def test_form_edited_while_second_service_is_asked(fake_api) -> None:
+    """What is saved is the form as it is now, checked again (not the values from before the question)."""
+    vehicle = seed_existing(fake_api)
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(210050).run()
+    at = click(at, "Хадгалах")
+    at.number_input(key="f_odometer_km").set_value(210060).run()
+    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at = click(at, SECOND_SERVICE)
+    assert any("1 224 000₮" in t for t in texts(at.warning)) and len(fake_api.services) == 2
+    at = click(at, "Тийм")                                         # the price; then the second service again
+    assert len(fake_api.services) == 2
+    at = click(at, SECOND_SERVICE)
+    body = fake_api.posts[-1][0]
+    assert step(at) == "success" and (body["odometer_km"], body["price_mnt"]) == (210060, 1_224_000)
 
 
 def test_duplicate_cancel(fake_api) -> None:
@@ -910,7 +981,7 @@ def test_edited_plate_opens_normal_form(fake_api, phone) -> None:
     at.text_input(key="rec_manual").set_value("0003 ТЕС").run()
     at = click(at, "Үйлчилгээ бүртгэх")
     assert step(at) == "form" and texts(at.title) == ["Үйлчилгээ бүртгэх"]
-    assert at.session_state["rec_checked"]["identifier"] == "0003 ТЕС"
+    assert at.session_state["rec_checked"]["identifier"] == "0003ТЕС"
 
 
 def test_retake_returns_to_camera_and_forgets_photo(fake_api, phone) -> None:
@@ -1039,7 +1110,7 @@ def test_plate_screen_known_new_and_edited(fake_api) -> None:
     at.run()                                                         # a redraw with the same value
     assert fake_api.lookups == ["0002 ТЕС", "0404 ТЕС"]              # ... does not ask the API again
     at = click(at, "Үйлчилгээ бүртгэх")
-    assert step(at) == "form" and at.session_state["rec_checked"]["identifier"] == "0404 ТЕС"
+    assert step(at) == "form" and at.session_state["rec_checked"]["identifier"] == "0404ТЕС"
 
 
 def test_photo_unknown_plate_is_new(fake_api, phone) -> None:
@@ -1205,12 +1276,12 @@ def test_save_then_find_by_plate_and_phone(fake_api) -> None:
     at = click(fill_new_vehicle(to_form(run_app(RECORD), "0001 ТЕС")), "Хадгалах")
     at = click(at, "Машины карт үзэх")
     assert texts(at.title) == ["Машины карт"]
-    assert '<span class="plate lg">0001 ТЕС</span>' in html_blocks(at)
+    assert '<span class="plate lg">0001ТЕС</span>' in html_blocks(at)
 
-    at = search(run_app(SEARCH), "0001 ТЕС")
-    assert '<span class="plate lg">0001 ТЕС</span>' in html_blocks(at)
+    at = search(run_app(SEARCH), "0001ТЕС")
+    assert '<span class="plate lg">0001ТЕС</span>' in html_blocks(at)
     at = search(run_app(SEARCH), "99110099")
-    assert '<span class="plate lg">0001 ТЕС</span>' in html_blocks(at)
+    assert '<span class="plate lg">0001ТЕС</span>' in html_blocks(at)
     assert "Тодорхойгүй" in html_blocks(at)  # new plate vehicle saved with the default company (T8)
 
 
@@ -1674,7 +1745,7 @@ def test_record_form_sends_price_spaced_by_thousands(fake_api) -> None:
     field = at.text_input(key="f_price_mnt")
     assert field.label == "Нийт үнэ (₮)" and field.value == ""      # optional, never pre-filled
     field.set_value("85000").run()
-    assert at.text_input(key="f_price_mnt").value == "85 000"         # spaced when the field is left
+    assert '<div class="price-big">85 000₮</div>' in html_blocks(at)  # shown large while typing
     at = click(on(at, RECORD), "Хадгалах")
     assert not at.exception and fake_api.posts[-1][0]["price_mnt"] == 85000
     assert "Үнэ: 85 000₮ · Хүлээгдэж байна" in html_blocks(at)
@@ -1701,6 +1772,59 @@ def test_record_form_bad_price_is_not_sent(fake_api, typed) -> None:
     assert "warn-note" in html_blocks(at)                             # note under the field at once
     at = click(on(at, RECORD), "Хадгалах")
     assert not fake_api.posts and any("Үн" in e.value for e in at.error)
+
+
+def price_question(fake_api) -> AppTest:
+    """A new truck with the price 1224 (the last three zeros forgotten), after «Хадгалах»."""
+    at = fill_new_vehicle(to_form(run_app(RECORD), "1234 УБА"))
+    at.text_input(key="f_price_mnt").set_value("1224").run()
+    at = click(at, "Хадгалах")
+    assert "1 224 000₮ гэж бичих гэсэн үү?" in texts(at.warning) and fake_api.posts == []
+    return at
+
+
+@pytest.mark.parametrize(("answer", "price"), [("Тийм", 1_224_000), ("Үгүй, 1 224₮ зөв", 1224)])
+def test_short_price_is_asked_then_saved(fake_api, answer, price) -> None:
+    at = click(price_question(fake_api), answer)
+    assert step(at) == "success" and fake_api.posts[-1][0]["price_mnt"] == price
+
+
+def test_short_price_can_be_corrected(fake_api) -> None:
+    at = click(price_question(fake_api), "Үнэ засах")
+    assert not texts(at.warning) and step(at) == "form" and fake_api.posts == []
+    at.text_input(key="f_price_mnt").set_value("1300000").run()
+    at = click(at, "Хадгалах")
+    assert fake_api.posts[-1][0]["price_mnt"] == 1_300_000
+
+
+# --- plate as typed -> capital Cyrillic (Airtable task 1) ---------------------------------------
+
+SHAPE_NOTE = "4 тоо, 3 үсэг байх ёстой"
+
+
+def test_latin_plate_becomes_capital_cyrillic(fake_api) -> None:
+    at = fill_new_vehicle(to_form(run_app(RECORD), "1234 yba"))
+    assert '<div class="vh-id">1234УВА</div>' in html_blocks(at) and SHAPE_NOTE not in html_blocks(at)
+    at = click(at, "Хадгалах")
+    assert fake_api.posts[-1][0]["identifier"] == "1234УВА"
+    assert '<span class="plate lg">1234УВА</span>' in html_blocks(at)
+
+
+def test_odd_plate_is_warned_about_not_blocked(fake_api) -> None:
+    at = manual(run_app(RECORD), "HAA")
+    assert SHAPE_NOTE in html_blocks(at)                                # on the plate screen
+    at = click(at, "Үйлчилгээ бүртгэх")
+    assert SHAPE_NOTE in html_blocks(at) and '<div class="vh-id">НАА</div>' in html_blocks(at)
+    at = click(fill_new_vehicle(at), "Хадгалах")
+    assert step(at) == "success" and fake_api.posts[-1][0]["identifier"] == "НАА"
+
+
+def test_no_shape_note_for_known_trucks_and_fleet_numbers(fake_api) -> None:
+    fake_api.add_vehicle("БӨА", "Говь Тест ХХК", service_date="2026-09-01", oil_grade="15W-40", liters=30.0,
+                         odometer_km=1000)
+    assert SHAPE_NOTE not in html_blocks(manual(run_app(RECORD), "БӨА"))
+    at = to_form(run_app(RECORD), "HT-77", kind="fleet_no")
+    assert SHAPE_NOTE not in html_blocks(at) and '<div class="vh-id">HT-77</div>' in html_blocks(at)
 
 
 def test_recognized_layout_has_the_price_field_too(fake_api, phone) -> None:
@@ -1836,6 +1960,42 @@ def test_card_unpaid_shows_since_and_history_pills(fake_api) -> None:
     assert "Авлага · 60\u00a0000₮" in page and "Төлсөн · 70\u00a0000₮" in page
     assert page.count('class="pill-st pay"') == 2                     # one per service
     assert "Төлөөгүй" not in page                                     # the old label is gone
+
+
+@pytest.fixture
+def card_1224(fake_api):
+    """The truck card with 1224 typed as the price and «Хадгалах» pressed; price 60 000 or none before."""
+    def ask(old_price: int | None) -> AppTest:
+        seed_existing(fake_api)
+        set_payment(fake_api, 1, "pending", old_price)
+        at = open_card()
+        label = "Үнэ оруулах" if old_price is None else "Үнэ засах"
+        at = click(at, label)
+        at.text_input(key="pay_price_card").set_value("1224").run()
+        at = at.button(key="pay_price_save_card").click().run()
+        assert "1 224 000₮ гэж бичих гэсэн үү?" in texts(at.warning) and fake_api.prices == []
+        return at
+    return ask
+
+
+@pytest.mark.parametrize("old_price", [None, 60000])   # «Үнэ оруулах» / «Үнэ засах»
+@pytest.mark.parametrize(("answer", "price"), [("Тийм", 1_224_000), ("Үгүй, 1 224₮ зөв", 1224)])
+def test_card_short_price_is_asked_then_saved(fake_api, card_1224, old_price, answer, price) -> None:
+    at = click(card_1224(old_price), answer)
+    assert not at.exception and fake_api.prices == [(1, price)]
+    assert not at.warning
+
+
+def test_card_short_price_can_be_corrected(fake_api, card_1224) -> None:
+    at = card_1224(None)
+    at.text_input(key="pay_price_card").set_value("1500").run()       # edited: the old question is gone
+    assert not at.warning
+    at = at.button(key="pay_price_save_card").click().run()
+    at = at.button(key="pay_price_fix_card").click().run()
+    assert not at.warning and fake_api.prices == []
+    at.text_input(key="pay_price_card").set_value("1300000").run()
+    at = at.button(key="pay_price_save_card").click().run()
+    assert fake_api.prices == [(1, 1_300_000)]
 
 
 def test_card_price_edit(fake_api) -> None:

@@ -21,6 +21,8 @@ RUN pip install -r requirements-ui.txt
 # Code: src/__init__.py (package marker for `from src.ui import ...`) + src/ui/.
 COPY src/__init__.py ./src/__init__.py
 COPY src/ui/ ./src/ui/
+# The form's checks (Airtable task 1): standard library only, so no extra packages.
+COPY src/common/__init__.py src/common/plates.py src/common/input_checks.py ./src/common/
 
 # Run as a normal user, not root. Code stays root-owned = read-only for the app.
 RUN useradd --create-home --uid 10001 appuser

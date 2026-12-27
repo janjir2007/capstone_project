@@ -113,6 +113,7 @@ h2, h3 {font-size: 14px !important; font-weight: 600 !important; color: var(--mu
 .st-key-f_odometer_km button, .st-key-f_engine_hours button {display: none;}  /* typed, not stepped (mockup) */
 .sub-note {font-size: 13px; color: var(--muted); margin-top: -8px;}
 .warn-note {font-size: 13px; font-weight: 500; color: #A05A00;}
+.price-big {font-size: 28px; font-weight: 700; color: var(--ink);}  /* the typed price, so a missing 000 is seen */
 
 /* buttons: primary 54 px, radius 16, soft blue glow; secondary grey; tertiary = text link */
 .stButton button, .stFormSubmitButton button, .stLinkButton a {min-height: 52px; border-radius: 16px; padding: 8px 16px;}
@@ -735,6 +736,7 @@ def render_history(history: list[dict]) -> None:
 PAY_MSG = "pay_msg"      # (where, level, text): shown once in that block
 PAY_UNDO = "pay_undo"    # service id whose «Буцаах» waits for «Тийм»
 PAY_EDIT = "pay_edit"    # service id whose price field is open
+PAY_ASK = "pay_ask"      # the open «… гэж бичих гэсэн үү?» of that field (logic.short_price_question + where)
 
 
 def _pay_say(where: str, level: str, text: str) -> None:
@@ -761,12 +763,38 @@ def on_undo_cancel() -> None:
 
 
 def on_price_open(service_id: int, where: str, price: int | None) -> None:
+    st.session_state.pop(PAY_ASK, None)
     st.session_state[PAY_EDIT] = service_id
     st.session_state[f"pay_price_{where}"] = logic.price_input_text(price)
 
 
 def on_price_close() -> None:
-    st.session_state.pop(PAY_EDIT, None)
+    for key in (PAY_EDIT, PAY_ASK):
+        st.session_state.pop(key, None)
+
+
+def on_price_ask_close() -> None:
+    """«Үнэ засах»: back to the field, nothing saved."""
+    st.session_state.pop(PAY_ASK, None)
+
+
+def on_price_suggested(service_id: int, where: str, typed: int, suggested: int) -> None:
+    """«Тийм»: put the suggested price in the field and save (not if the price was edited meanwhile)."""
+    key = f"pay_price_{where}"
+    if logic.parse_price(st.session_state.get(key))[0] == typed:
+        st.session_state[key] = logic.price_input_text(suggested)
+    on_price_save(service_id, where)
+
+
+def price_question(where: str) -> dict | None:
+    """The open question of this price field; dropped when the price was edited after it was asked."""
+    ask = st.session_state.get(PAY_ASK)
+    if ask is None or ask["where"] != where:
+        return None
+    if logic.parse_price(st.session_state.get(f"pay_price_{where}"))[0] != ask["value"]:
+        on_price_ask_close()
+        return None
+    return ask
 
 
 def on_price_format(where: str) -> None:
@@ -777,11 +805,16 @@ def on_price_format(where: str) -> None:
         st.session_state[key] = logic.price_input_text(value)
 
 
-def on_price_save(service_id: int, where: str) -> None:
-    """PUT /services/{id}/price; an empty field clears the price."""
+def on_price_save(service_id: int, where: str, kept: int | None = None) -> None:
+    """PUT /services/{id}/price; an empty field clears the price. A price without its last zeros (1224) is
+    asked about first; ``kept`` = the low price confirmed with «Үгүй, … зөв»."""
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if error:
         _pay_say(where, "error", error)
+        return
+    short = logic.short_price_question(value)
+    if short and value != kept:
+        st.session_state[PAY_ASK] = {**short, "where": where}
         return
     try:
         api_client.set_price(service_id, value)
@@ -834,6 +867,15 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
         if st.session_state.get(PAY_EDIT) == sid:
             st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder="Жишээ нь 85 000",
                           on_change=on_price_format, args=(where,), help="Хоосон бол үнийг арилгана.")
+            ask = price_question(where)
+            if ask:
+                st.warning(ask["text"])
+                st.button("Тийм", key=f"pay_price_yes_{where}", type="primary", width="stretch",
+                          on_click=on_price_suggested, args=(sid, where, ask["value"], ask["suggested"]))
+                st.button("Үнэ засах", key=f"pay_price_fix_{where}", width="stretch", on_click=on_price_ask_close)
+                st.button(logic.price_kept_label(ask["value"]), key=f"pay_price_ok_{where}", width="stretch",
+                          on_click=on_price_save, args=(sid, where, ask["value"]))
+                return True
             with st.container(horizontal=True, key=f"pay_btns_price_{where}"):
                 st.button("Болих", key=f"pay_price_cancel_{where}", width="stretch", on_click=on_price_close)
                 st.button("Хадгалах", key=f"pay_price_save_{where}", type="primary", width="stretch",
