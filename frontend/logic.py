@@ -141,6 +141,7 @@ def format_number(value: float | int | None, unit: str = "") -> str:
     return f"{text} {unit}".strip()
 
 
+FAST_KM_PER_DAY = 1_500  # more since the last real km -> «Км зөв үү?» (Ari 2026-12-27)
 ODOMETER_BROKEN = "Спидометр ажиллахгүй"  # Airtable task 2: the tick, and shown where the km would be
 
 
@@ -176,6 +177,25 @@ def odometer_question(new_km: float | int | None, card: dict | None, today: date
         return None
     same_day = str(last.get("service_date"))[:10] == (today or datetime.now(UB).date()).isoformat()
     return odometer_problem(int(new_km), int(last["odometer_km"]), same_day=same_day)
+
+
+def fast_km_question(new_km: float | int | None, card: dict | None, today: date | None = None) -> str | None:
+    """«Км зөв үү?» when the new km means more than FAST_KM_PER_DAY since the last real km: usually a digit
+    too many. None = nothing to ask, also when the visit before was a broken odometer: km per day is never
+    calculated across one. A question only: the crew can confirm it, so the API does not refuse it."""
+    last = last_odometer_service(card)
+    if new_km is None or last is None or odometer_problem(int(new_km), int(last["odometer_km"])):
+        return None
+    if ((card or {}).get("history") or [{}])[0].get("odometer_broken"):
+        return None
+    day = _parse_date(last.get("service_date"))
+    if day is None:
+        return None
+    per_day = (int(new_km) - int(last["odometer_km"])) / max(((today or datetime.now(UB).date()) - day).days, 1)
+    if per_day <= FAST_KM_PER_DAY:
+        return None
+    return (f"Өмнөх км {format_number(last['odometer_km'])} ({day.isoformat()}). "
+            f"Өдөрт ~{format_number(round(per_day))} км болж байна. Км зөв үү?")
 
 
 def plate_shape_note(typed: str) -> str | None:

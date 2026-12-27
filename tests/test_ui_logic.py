@@ -1046,3 +1046,33 @@ def test_meter_text_of_a_broken_odometer() -> None:
 def test_last_real_km_skips_broken_and_made_up() -> None:
     history = [{"odometer_km": None, "odometer_broken": True}, {"odometer_km": 1111111}, {"odometer_km": 200000}]
     assert logic.last_odometer_service({"history": history})["odometer_km"] == 200000
+
+
+# --- «Км зөв үү?»: more than 1 500 km a day since the last real km -----------------------------
+
+def _km_card(*history: tuple[str, int | None]) -> dict:
+    """Newest first; km None = broken odometer."""
+    return {"history": [{"service_date": d, "odometer_km": km, "odometer_broken": km is None} for d, km in history]}
+
+
+@pytest.mark.parametrize(("km", "asked"), [
+    (215_000, False), (260_000, False),          # 40 days: 375 and exactly 1 500 km a day
+    (260_001, True), (2_150_000, True),
+    (150_000, False), (1_111_111, False), (None, False)])  # lower / impossible / empty: other rules
+def test_fast_km_question(km: int | None, asked: bool) -> None:
+    text = logic.fast_km_question(km, _km_card(("2026-11-17", 200_000)), today=date(2026, 12, 27))
+    assert (text is not None) == asked
+    assert text is None or ("Км зөв үү?" in text and "200 000" in text)
+
+
+def test_fast_km_same_day_counts_as_one_day() -> None:
+    card, today = _km_card(("2026-12-27", 200_000)), date(2026, 12, 27)
+    assert logic.fast_km_question(201_500, card, today) is None
+    assert logic.fast_km_question(201_501, card, today) is not None
+
+
+def test_fast_km_not_calculated_across_a_broken_visit() -> None:
+    today = date(2026, 12, 27)
+    assert logic.fast_km_question(900_000, _km_card(("2026-12-20", None), ("2026-11-17", 200_000)), today) is None
+    assert logic.fast_km_question(900_000, _km_card(("2026-12-20", 1_111_111), ("2026-11-17", 200_000)), today)
+    assert logic.fast_km_question(900_000, None, today) is None

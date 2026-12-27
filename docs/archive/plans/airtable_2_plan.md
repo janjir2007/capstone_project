@@ -162,3 +162,5 @@ A replaced meter that shows a HIGHER km than the old one is not noticed: the for
    Steps and effects: `docs/deploy.md` §16.
 
 The ML model is not retrained or replaced.
+4. More than 1 500 km a day since the last real km -> the form asks «Км зөв үү?» (`fast_km_question` in
+   `frontend/logic.py`). A question only, the API accepts the km. Not asked right after a broken visit (point 1).

@@ -2671,3 +2671,43 @@ def test_card_and_dashboard_of_a_broken_truck(fake_api) -> None:
     at = on(at, CARD).run()
     assert not at.exception and not [n for n in at.number_input if n.label == "Одоогийн км"]
     assert not run_app(DASHBOARD).exception
+
+
+# --- «Км зөв үү?»: more than 1 500 km a day ---------------------------------------------------
+
+FAST_KM = 2_900_000   # from 200 000 km on 2026-09-01: over 1 500 km a day until the year 2031
+
+
+def fast_km_asked(fake: FakeApi) -> AppTest:
+    seed_existing(fake)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(FAST_KM).run()
+    at = click(at, "Хадгалах")
+    assert any("Км зөв үү?" in t for t in texts(at.warning)) and fake.posts == []
+    return at
+
+
+def test_fast_km_saved_only_after_confirmation(fake_api) -> None:
+    at = click(fast_km_asked(fake_api), "Тийм, 2 900 000 км")
+    body = fake_api.posts[-1][0]
+    assert step(at) == "success" and body["odometer_km"] == FAST_KM and "odometer_replaced" not in body
+
+
+def test_fast_km_corrected(fake_api) -> None:
+    at = click(fast_km_asked(fake_api), "Гүйлтээ засах")
+    assert not texts(at.warning) and fake_api.posts == []
+    at.number_input(key="f_odometer_km").set_value(215000).run()
+    at = click(at, "Хадгалах")
+    assert step(at) == "success" and fake_api.posts[-1][0]["odometer_km"] == 215000
+
+
+def test_fast_km_answer_counts_for_that_km_only_then_price_asked(fake_api) -> None:
+    at = fast_km_asked(fake_api)
+    at.text_input(key="f_price_mnt").set_value("85000").run()
+    at = click(at, "Тийм, 2 900 000 км")
+    assert "Үнэ 85 000₮ зөв үү?" in texts(at.warning)
+    at.number_input(key="f_odometer_km").set_value(FAST_KM + 10).run()
+    at = click(at, "Тийм, 85 000₮")
+    assert any("Км зөв үү?" in t for t in texts(at.warning)) and fake_api.posts == []
+    at = click(at, "Тийм, 2 900 010 км")
+    assert len(fake_api.posts) == 1 and fake_api.posts[0][0]["price_mnt"] == 85_000

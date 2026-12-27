@@ -33,6 +33,7 @@ Steps (st.session_state["rec_step"]):
   of 10 000-99 999 -> «Тийм, 85 000₮» / «Үнэ засах». Below 10 000 the thousands were left out: 1224 is sent
   as 1 224 000 (logic.service_total) and shown so under the field. An answer counts only for the value it
   was given for (rec_km_ok, rec_price_ok).
+  More than 1 500 km a day since the last real km -> «Км зөв үү?» (rec_fast_ok).
   Airtable task 2: «Спидометр ажиллахгүй» under the km: no km is sent (odometer_broken); ticked beforehand
   when the last service had it. An impossible km is an error. A plate is shown as it is saved
   (capital Cyrillic); a new one of another shape than 4 digits + 3 letters gets a note.
@@ -55,7 +56,7 @@ import streamlit as st
 from backend.common.input_checks import odometer_problem
 from frontend import api_client, common, logic, native_camera
 
-ANSWERS = ("rec_ask", "rec_km_ok", "rec_price_ok")  # the open question + the values already confirmed
+ANSWERS = ("rec_ask", "rec_km_ok", "rec_fast_ok", "rec_price_ok")  # the open question + the values already confirmed
 NEW_VEHICLE = -1  # option in the "which company?" radio for fleet numbers
 STEP = "rec_step"
 # Fields typed/kept as they are; oil grade and model go through a choice widget (T6).
@@ -321,6 +322,9 @@ def _question(payload: dict, card: dict | None) -> dict | None:
     km_text = logic.odometer_question(km, card)
     if km_text and st.session_state.get("rec_km_ok") != km:
         return {"kind": "km", "value": km, "text": km_text}
+    fast_text = logic.fast_km_question(km, card)
+    if fast_text and st.session_state.get("rec_fast_ok") != km:
+        return {"kind": "fast", "value": km, "text": fast_text}
     low = logic.price_question(price)
     if low and st.session_state.get("rec_price_ok") != price:
         return {"kind": "price", **low}
@@ -410,7 +414,8 @@ def _meter_inputs(is_fleet: bool, card: dict | None, label: str, show_prev: bool
         common.html_block(f'<div class="sub-note">Өмнөх: {logic.format_number(real["odometer_km"], "км")}</div>')
     st.checkbox(logic.ODOMETER_BROKEN, key="f_odometer_broken")
     km = None if broken else st.session_state.get("f_odometer_km")
-    warning = None if km is None else odometer_problem(int(km)) or logic.odometer_question(km, card)
+    warning = None if km is None else (odometer_problem(int(km)) or logic.odometer_question(km, card)
+                                         or logic.fast_km_question(km, card))
     if warning:  # shown as soon as the field is left; «Хадгалах» refuses or asks
         common.html_block(f'<div class="warn-note">{html.escape(warning)}</div>')
     if is_fleet or last.get("engine_hours") is not None:
@@ -466,9 +471,9 @@ def _open_question() -> dict | None:
     ask = st.session_state.get("rec_ask")
     if ask is None:
         return None
-    now = (st.session_state.get("f_odometer_km") if ask["kind"] == "km"
-           else _typed_price())
-    broken = ask["kind"] == "km" and st.session_state.get("f_odometer_broken")
+    about_km = ask["kind"] in ("km", "fast")
+    now = st.session_state.get("f_odometer_km") if about_km else _typed_price()
+    broken = about_km and st.session_state.get("f_odometer_broken")
     if broken or now != ask["value"]:
         on_cancel_ask()
         return None
@@ -482,6 +487,11 @@ def _save_buttons() -> None:
         st.warning(ask["text"])
         st.button("Тоолуур солисон", key="btn_km_ok", on_click=on_value_ok, args=("km", ask["value"]), width="stretch")
         st.button("Гүйлтээ засах", key="btn_km_fix", on_click=on_cancel_ask, type="primary", width="stretch")
+    elif ask and ask["kind"] == "fast":
+        st.warning(ask["text"])
+        st.button("Гүйлтээ засах", key="btn_km_fix", on_click=on_cancel_ask, type="primary", width="stretch")
+        st.button(f"Тийм, {logic.format_number(ask['value'], 'км')}", key="btn_fast_ok", on_click=on_value_ok,
+                  args=("fast", ask["value"]), width="stretch")
     elif ask:
         st.warning(ask["text"])
         st.button("Үнэ засах", key="btn_price_fix", on_click=on_cancel_ask, type="primary", width="stretch")
