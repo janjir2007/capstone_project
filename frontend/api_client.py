@@ -252,15 +252,25 @@ def payments_sync_status() -> dict:
 # ---------------------------------------------------------------- task 9.16b: manual payment (contract v0.22)
 
 
-def set_payment(service_id: int, action: str) -> dict:
+def contract_companies() -> list[dict]:
+    """GET /companies/with-contract -> [{id, name}] that can be chosen as the payer (Airtable task 3)."""
+    return _request("GET", "/companies/with-contract")
+
+
+def _with_phone(body: dict, driver_phone: str | None) -> dict:
+    return body if driver_phone is None else {**body, "driver_phone": driver_phone}
+
+
+def set_payment(service_id: int, action: str, driver_phone: str | None = None) -> dict:
     """POST /services/{id}/payment -> the updated service. action: paid «Төлсөн» · unpaid «Авлага» ·
-    undo_paid «Буцаах». 409 detail.code: not_tracked (saved before 9.16b) · price_zero (price 0)."""
-    return _request("POST", f"/services/{service_id}/payment", json={"action": action})
+    undo_paid «Буцаах». 409 detail.code: not_tracked (saved before 9.16b) · price_zero (price 0).
+    422 detail.code phone_needed: send it again with ``driver_phone`` (v0.25)."""
+    return _request("POST", f"/services/{service_id}/payment", json=_with_phone({"action": action}, driver_phone))
 
 
-def set_price(service_id: int, price_mnt: int | None) -> dict:
+def set_price(service_id: int, price_mnt: int | None, driver_phone: str | None = None) -> dict:
     """PUT /services/{id}/price -> the updated service. None clears the price."""
-    return _request("PUT", f"/services/{service_id}/price", json={"price_mnt": price_mnt})
+    return _request("PUT", f"/services/{service_id}/price", json=_with_phone({"price_mnt": price_mnt}, driver_phone))
 
 
 def receivables(limit: int = 200) -> dict:

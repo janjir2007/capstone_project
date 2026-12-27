@@ -53,10 +53,11 @@ import html
 
 import streamlit as st
 
-from backend.common.input_checks import odometer_problem
+from backend.common.input_checks import PHONE_WRONG, odometer_problem, phone_problem
 from frontend import api_client, common, logic, native_camera
 
-ANSWERS = ("rec_ask", "rec_km_ok", "rec_fast_ok", "rec_price_ok")  # the open question + the values already confirmed
+# the open question + the values already confirmed + the contract companies read for this form
+ANSWERS = ("rec_ask", "rec_km_ok", "rec_fast_ok", "rec_price_ok", "rec_companies", "rec_companies_failed")
 NEW_VEHICLE = -1  # option in the "which company?" radio for fleet numbers
 STEP = "rec_step"
 # Fields typed/kept as they are; oil grade and model go through a choice widget (T6).
@@ -80,6 +81,7 @@ def _apply_form(values: dict) -> None:
         st.session_state[f"f_{name}"] = values.get(name)
     st.session_state["f_odometer_broken"] = bool(values.get("odometer_broken"))  # a checkbox: never None
     st.session_state["f_price_mnt"] = logic.price_input_text(values.get("price_mnt"))  # 9.16b: a text field
+    st.session_state["f_payer"] = "driver"  # Airtable task 3: the driver pays unless «Компани» is chosen
     oil_choice, oil_other = logic.split_choice(values.get("oil_grade"), logic.OIL_GRADES, logic.DEFAULT_OIL_GRADE)
     st.session_state["f_oil_choice"], st.session_state["f_oil_other"] = oil_choice, oil_other
     model = (values.get("vehicle_model") or "").strip() or None
@@ -299,6 +301,7 @@ def _send(payload: dict, force: bool) -> None:
         st.session_state["rec_dup"] = {"existing_id": exc.existing_service_id}
         return
     except api_client.ApiError as exc:
+        st.session_state.pop("rec_companies", None)  # a contract may have ended: read the list again
         for message in logic.error_messages(exc.status, exc.detail):
             _say("error", message)
         return
@@ -461,9 +464,93 @@ def _price_input() -> None:
         common.html_block(f'<div class="price-big">{logic.money_text(logic.service_total(value))}</div>')
 
 
+def _full_price() -> int | None:
+    """The amount that will be saved; None = empty or not a number."""
+    return logic.service_total(_typed_price())
+
+
+def _unpaid() -> bool:
+    """«Төлөөгүй» is chosen and something is owed: the phone moves into the payment part."""
+    return st.session_state.get("f_paid") == logic.UNPAID and _full_price() != 0
+
+
+def _phone_note(key: str) -> None:
+    typed = (st.session_state.get(key) or "").strip()
+    if typed and phone_problem(typed):
+        common.html_block(f'<div class="warn-note">{html.escape(PHONE_WRONG)}</div>')
+
+
+def _phone_input() -> None:
+    """The driver's phone, drawn once: with the driver, or in the payment part when unpaid.
+    live: like the price, it must not get lost when «Хадгалах» is pressed at once."""
+    st.text_input("Утас", key="f_driver_phone", placeholder="9911 2233", live="100ms")
+    _phone_note("f_driver_phone")
+
+
 def _driver_inputs() -> None:
-    st.text_input("Нэр", key="f_driver_name")
-    st.text_input("Утас", key="f_driver_phone", placeholder="9911 2233")
+    st.text_input("Нэр", key="f_driver_name", live="100ms")
+    if not _unpaid():
+        _phone_input()
+
+
+def _contract_companies() -> list[dict]:
+    """Companies that can pay, read once per form (and again after a refused save)."""
+    if "rec_companies" not in st.session_state:
+        st.session_state.pop("rec_companies_failed", None)
+        try:
+            st.session_state["rec_companies"] = api_client.contract_companies()
+        except api_client.ApiError:
+            st.session_state["rec_companies"], st.session_state["rec_companies_failed"] = [], True
+    return st.session_state["rec_companies"]
+
+
+def _payment_inputs(card: dict | None) -> None:
+    """Airtable task 3: «Төлсөн» / «Төлөөгүй» (nothing chosen in advance), then the phone and who pays.
+    A free job (price 0) is not asked; without a price «Төлсөн» is not offered."""
+    price = _full_price()
+    if price == 0:
+        return
+    options = [logic.UNPAID] if price is None else [logic.PAID, logic.UNPAID]
+    if st.session_state.get("f_paid") not in options:
+        st.session_state["f_paid"] = None  # the price was removed after «Төлсөн»
+    st.segmented_control("Төлбөр", options, key="f_paid", format_func=logic.PAID_LABELS.get)
+    note = logic.NO_PRICE_NO_PAID if price is None else logic.PARTLY_PAID
+    common.html_block(f'<div class="sub-note" style="margin-top:0">{html.escape(note)}</div>')
+    if not _unpaid():
+        return
+    _phone_input()
+    before = ((card or {}).get("last_service") or {}).get("driver_phone")
+    if before and before == logic.clean_phone(st.session_state.get("f_driver_phone")):
+        common.html_block('<div class="sub-note" style="margin-top:0">Утас өмнөх үйлчилгээнээс бөглөгдсөн. '
+                          'Өөр жолооч бол засна уу.</div>')
+    companies = _contract_companies()
+    payers = ["driver", "company"] if companies else ["driver"]
+    if st.session_state.setdefault("f_payer", "driver") not in payers:
+        st.session_state["f_payer"] = None  # no contract left: chosen again, never changed silently
+    st.segmented_control("Төлөгч", payers, key="f_payer", format_func=logic.PAYER_LABELS.get)
+    if st.session_state.get("rec_companies_failed"):
+        common.html_block(f'<div class="warn-note">{logic.COMPANIES_NOT_LOADED}</div>')
+    if st.session_state.get("f_payer") != "company":
+        return
+    names = {c["id"]: c["name"] for c in companies}
+    if st.session_state.get("f_payer_company_id") not in names:
+        st.session_state["f_payer_company_id"] = None
+    st.selectbox("Төлөх компани", list(names), key="f_payer_company_id", index=None, format_func=names.get,
+                 placeholder="Гэрээт компани сонгох")
+    st.text_input("Баталсан хүний нэр", key="f_approved_by_name", live="100ms")
+    st.text_input("Албан тушаал", key="f_approved_by_position", live="100ms")
+    st.text_input("Баталсан хүний утас", key="f_approved_by_phone", placeholder="9911 2233", live="100ms")
+    _phone_note("f_approved_by_phone")
+
+
+def _payment_line() -> None:
+    """Who pays and how much, right above «Хадгалах»: the payer cannot be changed in the app later."""
+    form = _form_values()
+    line = logic.payment_line(form, st.session_state.get("rec_companies") or [])
+    if line is None:
+        return
+    final = f'<div class="sub-note">{logic.PAYER_IS_FINAL}</div>' if _unpaid() else ""
+    common.html_block(f'<div class="pay-line">{html.escape(line)}</div>{final}')
 
 
 def _open_question() -> dict | None:
@@ -481,6 +568,7 @@ def _open_question() -> dict | None:
 
 
 def _save_buttons() -> None:
+    _payment_line()
     dup = st.session_state.get("rec_dup")
     ask = _open_question()
     if ask and ask["kind"] == "km":
@@ -530,6 +618,7 @@ def form_recognized(card: dict, checked: dict) -> None:
     with st.container(key="card_fresh"):
         _meter_inputs(checked["identifier_type"] == "fleet_no", card, "Одоогийн гүйлт (км)", show_prev=False)
         _price_input()
+        _payment_inputs(card)
         form = _form_values()
         oil = f"{form['oil_grade'] or logic.NOT_GIVEN} · {logic.format_number(form['liters'], 'л')}"
         common.html_block(common.kv_rows([("Тос", oil),
@@ -582,11 +671,12 @@ def form_full(card: dict | None, checked: dict) -> None:
         _oil_inputs()
         _liters_input(card)
         _price_input()
+        _payment_inputs(card)
 
     st.subheader("Жолооч")
     with st.container(key="card_driver"):
         _driver_inputs()
-        if not is_new and (last.get("driver_name") or last.get("driver_phone")):
+        if not is_new and (last.get("driver_name") or (last.get("driver_phone") and not _unpaid())):
             common.html_block('<div class="sub-note" style="margin-top:0">Өмнөх үйлчилгээнээс бөглөгдсөн. '
                               'Өөрчлөгдсөн бол засна уу.</div>')
     _save_buttons()
