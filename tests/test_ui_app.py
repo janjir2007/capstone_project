@@ -2782,6 +2782,14 @@ def fill_company(at: AppTest) -> AppTest:
     return at.run()
 
 
+def test_browser_is_told_that_the_driver_pays(fake_api) -> None:
+    """A value set in an earlier run than the first draw never reaches the browser: nothing looked chosen
+    and the next click answered «Хэн төлөхийг сонгоно уу.» (found in a real browser)."""
+    at = known_truck_form(fake_api, paid="unpaid")
+    sent = at.segmented_control(key="f_payer").proto
+    assert sent.set_value and list(sent.raw_values) == ["Жолооч"]
+
+
 def test_payment_must_be_chosen(fake_api) -> None:
     at = known_truck_form(fake_api)
     choice = at.segmented_control(key="f_paid")

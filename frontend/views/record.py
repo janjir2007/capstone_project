@@ -81,7 +81,7 @@ def _apply_form(values: dict) -> None:
         st.session_state[f"f_{name}"] = values.get(name)
     st.session_state["f_odometer_broken"] = bool(values.get("odometer_broken"))  # a checkbox: never None
     st.session_state["f_price_mnt"] = logic.price_input_text(values.get("price_mnt"))  # 9.16b: a text field
-    st.session_state["f_payer"] = "driver"  # Airtable task 3: the driver pays unless «Компани» is chosen
+    st.session_state.pop("f_payer", None)  # set when it is drawn, see _payment_inputs
     oil_choice, oil_other = logic.split_choice(values.get("oil_grade"), logic.OIL_GRADES, logic.DEFAULT_OIL_GRADE)
     st.session_state["f_oil_choice"], st.session_state["f_oil_other"] = oil_choice, oil_other
     model = (values.get("vehicle_model") or "").strip() or None
@@ -525,6 +525,8 @@ def _payment_inputs(card: dict | None) -> None:
                           'Өөр жолооч бол засна уу.</div>')
     companies = _contract_companies()
     payers = ["driver", "company"] if companies else ["driver"]
+    # The driver pays unless «Компани» is chosen. Set here and not in _apply_form: Streamlit sends a value to
+    # the browser only in the run that sets it, and this field is first drawn some runs later.
     if st.session_state.setdefault("f_payer", "driver") not in payers:
         st.session_state["f_payer"] = None  # no contract left: chosen again, never changed silently
     st.segmented_control("Төлөгч", payers, key="f_payer", format_func=logic.PAYER_LABELS.get)
@@ -549,7 +551,7 @@ def _payment_line() -> None:
     line = logic.payment_line(form, st.session_state.get("rec_companies") or [])
     if line is None:
         return
-    final = f'<div class="sub-note">{logic.PAYER_IS_FINAL}</div>' if _unpaid() else ""
+    final = f'<div class="sub-note" style="margin-top:0">{logic.PAYER_IS_FINAL}</div>' if _unpaid() else ""
     common.html_block(f'<div class="pay-line">{html.escape(line)}</div>{final}')
 
 

@@ -112,7 +112,7 @@ class ServiceCreate(BaseModel):
     # Airtable task 3 (migration 015): who pays. Partly paid = paid false.
     paid: bool = Field(default=False, description="true = the full price was paid now («Төлсөн»); needs price_mnt")
     payer: Payer = Field(default="driver", description="Who pays what is owed. company: only with a running contract")
-    payer_company_id: int | None = Field(default=None, description="Required with payer = company (GET /companies)")
+    payer_company_id: int | None = Field(default=None, description="Required with payer = company (GET /companies/with-contract)")
     approved_by_name: OptionalText = Field(default=None, description="Who approved it at the company; required with "
                                                                      "payer = company, like the next two")
     approved_by_position: OptionalText = None

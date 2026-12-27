@@ -1067,3 +1067,118 @@ List the broken trucks: `SELECT v.identifier, s.service_date, s.driver_phone FRO
 service_records s ON s.id = u.service_id JOIN vehicles v ON v.id = s.vehicle_id WHERE u.odometer_broken;`
 
 **Forward again:** `git checkout main`, then steps 4 and 5. Migration 014 puts every tick back and removes the «0 мц».
+
+## 17. Airtable task 3: debt rules, contracts, wrong payer (migration 015)
+
+**Not deployed yet.** Same rules as section 16: one step at a time, stop if a result differs, not 03:00-04:00.
+`<...>` are placeholders: never write a real login, plate, phone or company in this file.
+
+**1. Look first** (only reads)
+
+```bash
+cd ~/oil-change-predictor
+alias dc='docker compose -f docker-compose.prod.yml'
+git status -sb; git rev-parse --short HEAD; df -h /
+dc exec -T db psql -U oil -d oil_change -c "SELECT count(*) AS services, count(*) FILTER (WHERE driver_phone IS NULL) AS no_phone FROM service_records"
+```
+
+You should see: `## main`, a commit code (this is `<old commit>`), free disk space, and two counts. Write them down.
+
+**2. Backup, and check it**
+
+```bash
+systemctl start ocp-backup.service; journalctl -u ocp-backup -n 5 --no-pager
+deploy/scripts/restore_test.sh
+```
+
+You should see: `backup: OK ...` and `restore_test: OK, ... every row count matches the dump`.
+
+**3. Merge the pull request on GitHub** and wait until CI on `main` is green. The server does not change.
+
+**4. Get the code and build**
+
+```bash
+git pull && dc build
+dc run --rm api python -m backend.database.migrate --dry-run
+```
+
+You should see: only `would apply 015_debt_rules.up.sql`.
+Undo: `git checkout <old commit> && dc build && dc up -d`.
+
+**5. Test the migration on a copy of the live database** (the live one is not touched; the app keeps running)
+
+```bash
+N=$(ls -1t /root/backups/oil_change_*.sql.gz | head -n 1); M=backend/database/migrations/015_debt_rules
+dc exec -T db createdb -U oil copy_015 < /dev/null
+gunzip -c "$N" | dc exec -T db psql -q -U oil -d copy_015 -v ON_ERROR_STOP=1 > /dev/null
+for step in start up down up; do
+  [ $step = start ] || dc exec -T db psql -q -U oil -d copy_015 --single-transaction -v ON_ERROR_STOP=1 < $M.$step.sql || break
+  echo "$step: $(dc exec -T db psql -At -U oil -d copy_015 -c "SELECT count(*), sum(price_mnt), count(paid_at), count(driver_phone) FROM service_records" < /dev/null)"
+done
+dc exec -T db dropdb -U oil copy_015 < /dev/null
+```
+
+You should see: four lines, `start`, `up`, `down`, `up`, with exactly the same numbers and no `ERROR`. The first number
+is the number of services from step 1. Otherwise stop: nothing live has changed.
+
+**6. Update the live database.** The app is off for about a minute: the old app must not save during the change.
+
+```bash
+dc stop ui api
+dc run --rm api python -m backend.database.migrate && dc up -d
+dc ps
+```
+
+You should see: `applied 015_debt_rules.up.sql` and every container `Up`. If the migration fails, nothing was changed:
+`git checkout <old commit> && dc build && dc up -d`.
+
+**7. Add the contract companies**, one command per company. Without this only «Жолооч» can be chosen.
+
+```bash
+dc exec api python -m backend.tools.company_contract on "<company>"                      # no end date
+dc exec api python -m backend.tools.company_contract on "<company>" --until <YYYY-MM-DD> # last day, included
+dc exec api python -m backend.tools.company_contract list
+```
+
+You should see: `on: <company>: ...`. `(new company added)` means that the name was not in the database: check the
+spelling. To change the end date, run `on` again. Undo, or contract ended early: `off "<company>"`. After `off` or the
+last day, old debts stay and can be marked paid; only new debt is refused.
+
+**8. Check on the phone, without saving.** Start a service with a price: «Төлсөн» / «Төлөөгүй» appears and nothing is
+chosen. «Төлөөгүй» shows the phone and «Төлөгч»; «Компани» shows the right companies. Leave the form. Open a truck with
+an old unpaid service: it opens as before. Then make a backup again (step 2).
+
+### Correct a wrong payer
+
+The app cannot change the payer of a saved service. First find the service id (the number after `#`), then look at the
+preview, and only then add `--yes`:
+
+```bash
+dc exec api python -m backend.tools.fix_payer show "<plate>"
+dc exec api python -m backend.tools.fix_payer driver <service id>
+dc exec api python -m backend.tools.fix_payer company <service id> --company "<company>" --name "<approver>" --position "<job>" --phone <approver phone>
+```
+
+You should see: a `before:` and an `after:` line, and `NOT saved: this was only a preview`. If both lines are right,
+repeat the same command with `--yes` at the end: `saved`. It never changes the price, the payment or the date. The
+contract must have been running on the day of the service. A service from before this update has no payer and is refused.
+The old values are kept in the table `payer_changes`. Undo: run the command again with the old payer.
+
+### Going back after step 6, without losing a service
+
+Do not restore the backup: it would delete everything saved after it.
+
+```bash
+systemctl start ocp-backup.service                    # keep the newest state too
+dc stop ui api
+(cat backend/database/migrations/015_debt_rules.down.sql;
+ echo "DELETE FROM schema_migrations WHERE version = '015';") \
+  | dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1
+git checkout <old commit> && dc build && dc up -d
+```
+
+Continue to `git checkout` only if the output ended with `DELETE 1` and no error. Every service, price, payment and phone
+stays. The old app shows a company's debt as the truck's debt; the payers, approvers and contracts wait in
+`debt_rules_undo` and `company_contracts_undo`.
+
+**Forward again:** `git checkout main`, then steps 4 to 6. Migration 015 puts the payers and contracts back.

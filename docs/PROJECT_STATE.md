@@ -87,7 +87,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | AT-1 | Airtable task 1: km, price and plate checks; total price typed in thousands (555 → 555 000₮) | ✅ deployed 12-27, PR #3, `0459abd` (docs/archive/plans/airtable_1_plan.md) |
 | AT-2 | Airtable task 2: «Спидометр ажиллахгүй», replaced odometer, «Км зөв үү?» above 1 500 km/day; migration 014 | ✅ deployed 12-27, same PR (docs/archive/plans/airtable_2_plan.md) |
 | AT-2 cleanup | One-time fix of old records: 7 made-up km, 2 prices, 19 plate spellings | ✅ done 12-27; 64 services; old values kept in table `cleanup_airtable_2` |
-| AT-3 | Airtable task 3: debt rules (phone, payer, contract companies); migration 015 | ⏳ plan waits for approval |
+| AT-3 | Airtable task 3: debt rules (phone, payer, contract companies); migration 015 | 🔨 built 12-27 on branch `airtable-3-debt-rules`, not merged, not deployed (docs/archive/plans/airtable_3_plan.md) |
 | AT-5, 7, 4, 6 | Filters and stock · sales · Airtable sync · SMS name + CallPro (in this order) | not started |
 | OPS-1 | Server reboot (Ubuntu says restart required) | ⏳ quiet time, after backup |
 | OPS-2 | Switch off old n8n Messenger workflow | ⏳ Ari |

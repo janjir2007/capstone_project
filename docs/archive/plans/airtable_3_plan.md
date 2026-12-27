@@ -1,7 +1,8 @@
 # Airtable task 3: debt rules (who pays, and how we reach them) — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: waiting for Ari's approval (2026-12-27). No code yet. Branch `airtable-3-debt-rules`, from `main` @ `0459abd`.
+> STATUS: approved and built on 2026-12-27, not merged, not deployed. "Changes after approval" below wins over the
+> older text of this plan. Deploy steps: docs/deploy.md section 17. Branch `airtable-3-debt-rules`, from `main` @ `0459abd`.
 
 **Goal:** Nobody can save a new unpaid service without a phone to call, and a company can only owe money if it
 has a contract and a named person approved it.
@@ -12,6 +13,20 @@ same mistakes as a last guard. Services saved before this task are marked as suc
 **Tech Stack:** Python 3.11, FastAPI, SQLAlchemy, PostgreSQL 16, Streamlit, pytest. No new packages.
 
 **Spec:** Ari's "Апп-ын засвар ба Airtable холболт", section 3 (outside git), plus Ari's message of 2026-12-27.
+
+## Changes after approval (Ari, 2026-12-27)
+
+1. Partly paid counts as «Төлөөгүй»: the phone is required. The form says so under the choice.
+2. Price 0: payment is not asked. No price: «Төлсөн» cannot be chosen, on the form and in the API.
+3. A phone must be able to be called: 8 digits, first digit 5–9, not 8 equal digits. Longer prefix lists
+   disagree with each other, so only the first digit is checked.
+4. Contracts have an optional last day (`companies.contract_end`, `company_contract on "<company>" --until
+   YYYY-MM-DD`). After it: no new debt; old debts stay and can be marked paid.
+5. One line above «Хадгалах» says who pays and how much. A wrong payer is corrected on the server with
+   `backend.tools.fix_payer`: it only previews without `--yes`, and keeps the old values in `payer_changes`.
+
+Also different from the text below: the endpoint is `GET /companies/with-contract`.
+Found in a real browser: the chosen «Жолооч» did not reach the browser (AppTest cannot see this); fixed with a test.
 
 ## Global Constraints
 
@@ -121,23 +136,23 @@ phone the way it lost the price.
 
 ## Build steps (tests first in each, commit after each)
 
-- [ ] **1. Migration + models.** `015_debt_rules.{up,down}.sql`, `backend/api/models.py`, `tests/test_migration_015.py`.
+- [x] **1. Migration + models.** `015_debt_rules.{up,down}.sql`, `backend/api/models.py`, `tests/test_migration_015.py`.
   Tests: old rows get an empty payer and `has_contract` false; an old unpaid row without a phone can still be
   changed; new unpaid row without a phone refused, also with an empty price; paid or price 0 accepted; company
   without approver refused; down keeps every row; up again restores; a row that breaks a rule stays empty.
-- [ ] **2. Rules + saving.** `input_checks.py`, `schemas.py`, `routers/services.py`, `docs/api_contract.md`,
+- [x] **2. Rules + saving.** `input_checks.py`, `schemas.py`, `routers/services.py`, `docs/api_contract.md`,
   `tests/test_input_checks.py`, new `tests/test_debt_rules_api.py`. Tests: every row of the rules table through
   the API without the form; after a refusal no service, truck or company was added; unknown company id;
   company without a contract; `paid: true` gives «Төлсөн».
-- [ ] **3. After saving.** `/payment`, `/price`, `receivables` in `backend/api/payments.py`, `GET /companies` in new
+- [x] **3. After saving.** `/payment`, `/price`, `receivables` in `backend/api/payments.py`, `GET /companies` in new
   `routers/companies.py`. Tests: decision 6 for new services; old services keep today's behaviour; ended
   contract keeps its debt.
-- [ ] **4. Contract command.** `backend/tools/company_contract.py` + tests: on, off, list, new company, same name with
+- [x] **4. Contract command.** `backend/tools/company_contract.py` + tests: on, off, list, new company, same name with
   other spacing, «Тодорхойгүй» refused.
-- [ ] **5. Screens.** `frontend/logic.py`, `common.py`, `api_client.py`, `views/{record,card,dashboard}.py`,
+- [x] **5. Screens.** `frontend/logic.py`, `common.py`, `api_client.py`, `views/{record,card,dashboard}.py`,
   `tests/test_ui_logic.py`, `tests/test_ui_app.py`, `tests/test_ui_api_client.py`. Tests: the five Review Focus
   points; both layouts; no «Компани» without contract companies.
-- [ ] **6. Finish.** `docs/data_dictionary.md`, `docs/deploy.md` section 17, `local/phone.sh` (its test truck is
+- [x] **6. Finish.** `docs/data_dictionary.md`, `docs/deploy.md` section 17, `local/phone.sh` (its test truck is
   saved without a phone, so it must send one). Full `pytest -v`, rehearsal on a made-up database: old app ->
   up -> new app -> down -> old app -> up. Handoff report, then push after Ari's OK, and CI green.
 

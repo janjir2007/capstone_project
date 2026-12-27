@@ -1,6 +1,6 @@
 # API contract — data, model and reminder endpoints (tasks 4.2, 4.2b, 4.3, 4.4)
 
-- **Version:** 0.24 (Airtable task 2, 2026-12-27) · **Owner:** Backend Engineer
+- **Version:** 0.25 (Airtable task 3, 2026-12-27) · **Owner:** Backend Engineer
 - Extends PROJECT_STATE §8 "API contract" with exact fields. The live, always
   current version is the OpenAPI page of the running API: `http://localhost:8000/docs`.
 - Field names follow [`data_dictionary.md`](data_dictionary.md). Code:
@@ -33,6 +33,9 @@
 | `payment_status` | `paid` \| `unpaid` \| `pending` \| null (`paid_later` \| `unknown` reserved) | **v0.22 (task 9.16b, meaning change):** the MANUAL payment of this service, computed when read (no timer, rule below). `paid` «Төлсөн» · `unpaid` «Авлага» · `pending` «Хүлээгдэж байна». **null** = saved before migration 013 (`payment_tracked` false): no payment status. Also filled in the `POST /services` answer. `paid_later` / `unknown` (v0.16 Artlab roll-up) are no longer produced; kept in the type for a later Artlab fill |
 | `amount_due` | number \| null | v0.22: = `price_mnt` while `unpaid` (null without a price, or when not unpaid). Was the Artlab credit (v0.16) |
 | `match_confidence` | `both` \| `plate` \| `phone` \| null | v0.16 Artlab only; always null since v0.22 (Artlab not connected) |
+| `payer` | `driver` \| `company` \| null | v0.25 (migration 015): who pays. **null** = saved before 015: the debt rules do not apply |
+| `payer_company` | `{id, name}` \| null | v0.25: the paying company (only with `payer` = `company`) |
+| `approved_by_name`, `approved_by_position`, `approved_by_phone` | string \| null | v0.25: who approved it at that company |
 | `price_mnt` | int \| null | v0.22: total price in MNT (whole number); null = no price entered |
 | `paid_at` | datetime with offset \| null | v0.22: when «Төлсөн» was pressed |
 | `marked_unpaid_at` | datetime with offset \| null | v0.22: when «Авлага» was pressed (kept after a later «Төлсөн») |
@@ -224,8 +227,16 @@ Body:
 | `destination_id` / `destination_raw` | no — **at most one** (v0.12, task 9.5a: was exactly one, D-033) | the app's form no longer asks; old records keep theirs. No destination → prediction falls back to `b0` (`unknown_destination`) |
 | `route` | with `destination_raw`: **yes** · otherwise no | D-039: with `destination_id` the route is taken from the destination; a different route → 422 |
 | `driver_name`, `oil_changer`, `photo_ref` | no | blank → null |
-| `driver_phone` | no | normalized to 8 digits; invalid → 422 |
+| `driver_phone` | **when not fully paid** (v0.25) | normalized to 8 digits; invalid → 422. v0.25: must start with 5–9 and not be 8 equal digits |
 | `price_mnt` | no | v0.22 (task 9.16b): «Нийт үнэ (₮)», whole number 0–100 000 000 (a JSON integer: `1.5`, `85000.0`, `"85000"` → 422). 0 = nothing owed → `paid` at once |
+| `paid` | no | v0.25, default `false`. `true` = paid in full: `paid_at` is set in the same save. Needs `price_mnt` (→ 422 without one). Partly paid = `false` |
+| `payer` | no | v0.25, default `driver`. `company` needs the next four fields; with `driver` they must be left out (→ 422) |
+| `payer_company_id` | with `company` | v0.25: a company whose contract runs today (`GET /companies/with-contract`), not only the truck's own; else 422 |
+| `approved_by_name`, `approved_by_position`, `approved_by_phone` | with `company` | v0.25: not blank; phone rule as `driver_phone` |
+
+**Debt rules (v0.25, `backend/common/input_checks.py` `debt_problems`)**: a service that is not `paid` and whose
+price is not 0 (an empty price counts as a debt) needs `driver_phone`, also when a company pays. A broken rule →
+422 with the Mongolian reason, nothing saved (no truck and no company either).
 
 Unknown fields → 422 (typo protection).
 
@@ -255,9 +266,20 @@ every data route. No user name is stored (one shared password, D-117).
 `PUT /services/{id}/price` body `{"price_mnt": int | null}` (field required; null clears the price; same
 limits as `POST /services`). Clicks are kept: a paid service stays paid; price 0 → `paid`.
 
+v0.25: both take an optional `driver_phone`, saved only when the service has none. An action or price that would
+leave a debt without a phone → **422** `detail = {code: "phone_needed", message}`; `paid` always works. Services
+with `payer` null (saved before migration 015) skip this rule. The payer itself cannot be changed by the API
+(server command `backend.tools.fix_payer`).
+
 Both: **200** = the updated ServiceOut · **404** unknown service · **409** `detail.code = "not_tracked"`
 (saved before 9.16b) · **409** `detail.code = "price_zero"` (`unpaid` / `undo_paid` on a price-0 service:
 nothing owed, change the price first) · **422** bad body.
+
+### `GET /companies/with-contract` (v0.25, Airtable task 3 — read only)
+Companies that can get new debt today: contract on, and no end date or an end date of today or later.
+- **200** `[{id, name}]`, by name; `[]` when there is none (the form then offers only «Жолооч»)
+
+Contracts are switched on and off on the server only: `backend.tools.company_contract` (deploy.md §17).
 
 ### `GET /destinations`
 List for the "where are you heading next?" picker; send the chosen `id` as `destination_id`.
@@ -464,7 +486,8 @@ Dashboard «Төлбөр»: every service whose payment rule gives `unpaid` («�
     (UI: «Үнэ оруулаагүй: N») · `due_hours` = `PAYMENT_DUE_HOURS` in force
 - TruckReceivable: `vehicle_id, identifier, company_name, services, amount_mnt, services_no_price,
   oldest_service_date, oldest_unpaid_since, driver_phone` (newest «Авлага» service with a phone; on screen
-  only, never in Excel), `service_ids` (oldest first). Order: biggest `amount_mnt` first, then the oldest
+  only, never in Excel), `payer_companies` (names, [] = the driver pays), `approver_name`, `approver_phone`
+  (newest company-paid «Авлага» service; v0.25, on screen only), `service_ids` (oldest first). Order: biggest `amount_mnt` first, then the oldest
   `oldest_unpaid_since`, then `vehicle_id`.
 - **422** `limit` out of range
 
@@ -533,3 +556,4 @@ The only API routes besides `/health` that Caddy makes public. Not used by the U
 | 0.22 | 2026-11-11 | Task 9.16b-2: manual payment per service. Needs **migration 013** (`price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked`; run `backend.database.migrate` before the new API starts). ServiceOut `payment_status` now the manual status (**meaning change**: + `pending`; null = saved before 013; `paid_later` / `unknown` no longer produced), `amount_due` = price while `unpaid`, `match_confidence` always null; new `price_mnt`, `paid_at`, `marked_unpaid_at`, `unpaid_since` (additive); also in the `POST /services` answer. `POST /services` + optional `price_mnt`. New `POST /services/{id}/payment`, `PUT /services/{id}/price`, `GET /payments/receivables`. `GET /vehicles/search?payment_status=` on the manual status (+ `pending`). New setting `PAYMENT_DUE_HOURS` (24). `GET /payments/unpaid` + `/sync-status` (Artlab) unchanged |
 | 0.23 | 2026-12-27 | Airtable task 1: `POST /services` checks the km (**stricter**: impossible or not higher than the last → 422) + new optional `odometer_replaced`; a new plate's `identifier` is stored normalized. No migration |
 | 0.24 | 2026-12-27 | Airtable task 2, **migration 014**: `odometer_broken` (new) and `odometer_replaced` (now stored) in `POST /services` and every service. Broken = no km: reminder `REMINDER_DAYS` after the service, never in `GET /km-checks/due`, no `service` reading; `POST /vehicles/{id}/readings` → 422. Km per day is never counted across a broken or replaced odometer. `GET /reminders/due`: `odometer_km` can be null. The km check skips broken and made-up km |
+| 0.25 | 2026-12-27 | Airtable task 3, **migration 015**: debt rules. `POST /services` is **stricter**: not paid in full and price not 0 → `driver_phone` required; phones must start with 5–9. New optional `paid`, `payer`, `payer_company_id`, `approved_by_*`; the same fields (with `payer_company`) in every service. `POST …/payment` and `PUT …/price`: optional `driver_phone`, 422 `phone_needed`. New `GET /companies/with-contract`. Receivables: `payer_companies`, `approver_name`, `approver_phone`. Services saved before keep `payer` null and today's behaviour |

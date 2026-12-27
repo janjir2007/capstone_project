@@ -1,4 +1,4 @@
-"""GET /companies — companies that can be chosen as the payer (Airtable task 3).
+"""GET /companies/with-contract — companies that can be chosen as the payer (Airtable task 3).
 
 Read only: contracts are set on the server with backend.tools.company_contract, because everyone in the app
 shares one password.
