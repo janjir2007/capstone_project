@@ -2,7 +2,7 @@
 
 Checks: UP creates the 3 tables with no free-text / name columns (privacy); every CHECK / UNIQUE /
 FK from the PM-approved plan holds; many bills may link one service; deleting a service unlinks
-its bills; scripts/migrate.py applies 008 after 007; DOWN drops all 3 and UP works again.
+its bills; backend/database/migrate.py applies 008 after 007; DOWN drops all 3 and UP works again.
 
 Needs a running PostgreSQL (``docker compose up -d db``); otherwise SKIPPED.
 Each test runs in a throwaway schema inside a transaction that is rolled back.
@@ -17,8 +17,8 @@ from collections.abc import Iterator
 import psycopg
 import pytest
 
-from scripts import migrate as M
-from src.artlab.status import STATUSES
+from backend.database import migrate as M
+from backend.artlab.status import STATUSES
 from tests.test_migrate import SQL_DIR
 from tests.test_schema import database_url
 

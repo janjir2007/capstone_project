@@ -2,7 +2,7 @@
 service_records.
 
 Checks: UP runs on a clean DB and on a DB with existing records (which stay
-unchanged), seed rows match docs/synthetic_rules.md §1, new constraints work,
+unchanged), seed rows match docs/reports/synthetic_rules.md §1, new constraints work,
 DOWN restores the exact old schema, and UP works again after DOWN.
 
 Needs a running PostgreSQL (``docker compose up -d db``); otherwise SKIPPED,
@@ -25,10 +25,10 @@ from psycopg.rows import dict_row
 from tests.test_schema import database_url
 
 ROOT = Path(__file__).resolve().parent.parent
-SQL_DIR = ROOT / "src" / "data"
+SQL_DIR = ROOT / "backend" / "database"
 UP = SQL_DIR / "migrations" / "001_destinations.up.sql"
 DOWN = SQL_DIR / "migrations" / "001_destinations.down.sql"
-RULES = ROOT / "docs" / "synthetic_rules.md"
+RULES = ROOT / "docs" / "reports" / "synthetic_rules.md"
 
 
 def run_file(conn: psycopg.Connection, path: Path) -> None:

@@ -14,9 +14,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from src.api import auth
-from src.api.config import ConfigError
-from src.api.main import create_app
+from backend.api import auth
+from backend.api.config import ConfigError
+from backend.api.main import create_app
 
 PASSWORD = "demo-pass"
 SECRET = "test-secret-0123456789abcdef"

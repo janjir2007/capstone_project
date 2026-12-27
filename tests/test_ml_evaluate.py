@@ -1,4 +1,4 @@
-"""Tests for src/ml/evaluate.py and src/ml/explain.py (Task 2.4). Fake fleets only — no data files."""
+"""Tests for ml/training/evaluate.py and ml/training/explain.py (Task 2.4). Fake fleets only — no data files."""
 
 import copy
 import json
@@ -10,12 +10,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.common.features import FEATURE_COLUMNS
-from src.data.generator import load_config as load_generator_config
-from src.ml import evaluate as E
-from src.ml import explain as X
-from src.ml import train as T
-from src.ml.dataset import TARGET
+from backend.common.features import FEATURE_COLUMNS
+from ml.data_prep.generator import load_config as load_generator_config
+from ml.training import evaluate as E
+from ml.training import explain as X
+from ml.training import train as T
+from ml.training.dataset import TARGET
 from tests.test_ml_train import fake_train
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +67,7 @@ def test_bootstrap_rate_gain_zero_for_same_outcomes() -> None:
 # --- Part 2: D-038 variation-off check --------------------------------------
 
 def small_generator_cfg() -> dict:
-    cfg = load_generator_config(ROOT / "configs/generator.yaml")
+    cfg = load_generator_config(ROOT / "ml/configs/generator.yaml")
     cfg["fleet"]["n_vehicles"]["value"] = 20
     return cfg
 
@@ -126,9 +126,9 @@ def test_example_row_needs_history_and_ignores_target() -> None:
 SHAP_XGB = """
 import json
 from tests.test_ml_train import fake_train
-from src.common.features import FEATURE_COLUMNS
-from src.ml.dataset import TARGET
-from src.ml import explain as X, train as T
+from backend.common.features import FEATURE_COLUMNS
+from ml.training.dataset import TARGET
+from ml.training import explain as X, train as T
 df = fake_train()
 pipe = T.model_specs(0)["XGBoost"].pipeline().set_params(model__n_estimators=30).fit(df[FEATURE_COLUMNS], df[TARGET])
 exp = X.explain("XGBoost", pipe, df[FEATURE_COLUMNS], df[FEATURE_COLUMNS])
@@ -145,7 +145,7 @@ def test_xgboost_shap_adds_up_to_prediction() -> None:
 
 
 def test_importing_evaluate_does_not_load_xgboost_or_shap() -> None:
-    done = subprocess.run([sys.executable, "-c", "import sys, src.ml.evaluate; print('xgboost' in sys.modules, 'shap' in sys.modules)"],
+    done = subprocess.run([sys.executable, "-c", "import sys, ml.training.evaluate; print('xgboost' in sys.modules, 'shap' in sys.modules)"],
                           cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert done.stdout.strip() == "False False"
 
@@ -153,8 +153,8 @@ def test_importing_evaluate_does_not_load_xgboost_or_shap() -> None:
 # --- Part 5: serving model --------------------------------------------------
 
 def test_serving_model_is_ridge_in_config() -> None:
-    from src.ml.dataset import load_ml_config
-    cfg = load_ml_config(ROOT / "configs/ml.yaml")
+    from ml.training.dataset import load_ml_config
+    cfg = load_ml_config(ROOT / "ml/configs/ml.yaml")
     assert cfg["models"]["serving_model"] == "Ridge"
     assert cfg["reminder"]["window_days_early"] == [1, 14]  # D-051
 

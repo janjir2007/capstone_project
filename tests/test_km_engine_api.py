@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 
-from src.api.clock import today_ulaanbaatar
-from src.api.reminders import km_check_message
+from backend.api.clock import today_ulaanbaatar
+from backend.api.reminders import km_check_message
 from tests.test_api_data import pg  # noqa: F401  (fixture)
 from tests.test_reminders import CONTACT, client, default_rules, due_ids, new_service  # noqa: F401
 from tests.test_serving import model_dir  # noqa: F401  (fixture)

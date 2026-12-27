@@ -1,4 +1,4 @@
-"""Tests for src/data/visit_dates.py (Task 1.4b).
+"""Tests for ml/data_prep/visit_dates.py (Task 1.4b).
 
 Everything here is FAKE: invented plates in a Label Studio-shaped export
 and a hand-made "filled" CSV. No real photos or records are read.
@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.data import visit_dates as vd
+from ml.data_prep import visit_dates as vd
 
 KEY = b"test-key"
 TODAY = date(2026, 10, 11)
@@ -191,5 +191,5 @@ def test_end_to_end_on_fake_filled_csv(export_file: Path, tmp_path: Path, monkey
     assert "УБА" not in printed and "a1.jpg" not in printed  # counts only
 
     # The output is exactly what the synthetic report reads
-    from src.data.synthetic_report import load_real_intervals
+    from ml.data_prep.synthetic_report import load_real_intervals
     assert load_real_intervals(out).tolist() == [45, 45]

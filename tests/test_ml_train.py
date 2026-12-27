@@ -1,4 +1,4 @@
-"""Tests for src/ml/train.py (Task 2.3b). Small fake fleet, tiny searches — no data files."""
+"""Tests for ml/training/train.py (Task 2.3b). Small fake fleet, tiny searches — no data files."""
 
 import json
 import subprocess
@@ -9,9 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.common.features import FEATURE_COLUMNS, Route, build_features
-from src.ml import train as T
-from src.ml.dataset import TARGET, add_target
+from backend.common.features import FEATURE_COLUMNS, Route, build_features
+from ml.training import train as T
+from ml.training.dataset import TARGET, add_target
 
 ROUTES = {"Beijing": Route("mn_china", 1330, 500.0), "Kyakhta": Route("mn_russia", 351, 210.0)}
 
@@ -77,7 +77,7 @@ def test_preprocessor_handles_unknown_category_and_nan() -> None:
 SMOKE = """
 import json
 from tests.test_ml_train import CFG, fake_train
-from src.ml import train as T
+from ml.training import train as T
 train = fake_train()
 models, val_scores, buffers, best = T.validate(train, CFG)
 print(json.dumps({
@@ -102,7 +102,7 @@ def test_fit_models_smoke_and_best_choice_uses_validation_only() -> None:
 
 
 def test_importing_train_does_not_load_xgboost() -> None:
-    done = subprocess.run([sys.executable, "-c", "import sys, src.ml.train; print('xgboost' in sys.modules)"],
+    done = subprocess.run([sys.executable, "-c", "import sys, ml.training.train; print('xgboost' in sys.modules)"],
                           cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=120)
     assert done.stdout.strip() == "False"
 

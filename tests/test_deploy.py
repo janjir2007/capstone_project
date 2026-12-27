@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import ci_check_pytest as C
+from tests import ci_check_pytest as C
 
 ROOT = Path(__file__).resolve().parent.parent
 PROD = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8"))
@@ -71,15 +71,15 @@ def test_models_mounted_read_only_into_api() -> None:
 
 def test_db_runs_only_schema_sql_migrations_come_from_migrate_py() -> None:
     init = [v for v in SERVICES["db"]["volumes"] if "docker-entrypoint-initdb.d" in v]
-    assert init == ["./src/data/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro"]
+    assert init == ["./backend/database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro"]
 
 
 def test_dev_compose_also_leaves_migrations_to_migrate_py() -> None:
-    """Task 7.2: dev = prod. Fresh volume -> schema.sql only; scripts.migrate applies AND records 001+
+    """Task 7.2: dev = prod. Fresh volume -> schema.sql only; backend.database.migrate applies AND records 001+
     (mounting them as init scripts skipped schema_migrations, so migrate refused, and 005 was forgotten)."""
     dev = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
     init = [v for v in dev["db"]["volumes"] if "docker-entrypoint-initdb.d" in v]
-    assert init == ["./src/data/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro"]
+    assert init == ["./backend/database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro"]
 
 
 @pytest.mark.parametrize(("service", "var"), [
@@ -172,12 +172,12 @@ def test_env_example_is_tracked_but_env_is_ignored() -> None:
 
 def test_api_image_contains_the_one_off_jobs() -> None:
     """docs/deploy.md runs migrate + seed_demo inside the API image."""
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY scripts/ ./scripts/" in dockerfile and "COPY configs/ ./configs/" in dockerfile
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY backend/ ./backend/" in dockerfile and "COPY ml/ ./ml/" in dockerfile
 
 
 # ==========================================================================
-# scripts/ci_check_pytest.py
+# tests/ci_check_pytest.py
 # ==========================================================================
 
 def junit(cases: str) -> str:
@@ -213,7 +213,7 @@ def test_exit_134_after_all_passed_is_accepted(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("cases", "code"), [
     (FAIL, 1), (FAIL, 134),          # a real failure, also when the run then aborted
     (PASS + DB_SKIP, 0),             # DB tests skipped = Postgres service missing -> fail
-    (PASS + UI_SKIP, 0),             # UI tests skipped = requirements-ui.txt not installed -> fail
+    (PASS + UI_SKIP, 0),             # UI tests skipped = frontend/requirements.txt not installed -> fail
     (PASS, 1), (PASS, 139),          # other exit codes are not excused
     ("", 0),                         # nothing ran
 ])
@@ -256,39 +256,39 @@ def test_env_examples_have_empty_meta_placeholders(example: str) -> None:
 def test_cleanup_timer_runs_the_cleanup_daily() -> None:
     service = (ROOT / "deploy" / "systemd" / "ocp-messenger-cleanup.service").read_text(encoding="utf-8")
     timer = (ROOT / "deploy" / "systemd" / "ocp-messenger-cleanup.timer").read_text(encoding="utf-8")
-    assert "exec -T api python -m src.api.messenger.cleanup" in service
+    assert "exec -T api python -m backend.api.messenger.cleanup" in service
     assert "OnCalendar=*-*-* 03:30:00 Asia/Ulaanbaatar" in timer and "Unit=ocp-messenger-cleanup.service" in timer
 
 
 # ==========================================================================
-# UI image: it copies only src/ui + the src/common files the UI needs (Airtable task 1)
+# UI image: it copies only frontend + the backend/common files the UI needs (Airtable task 1)
 # ==========================================================================
 
 def common_modules_used(path: Path) -> set[str]:
-    """Names of the src.common modules a Python file imports."""
+    """Names of the backend.common modules a Python file imports."""
     text = path.read_text(encoding="utf-8")
-    return (set(re.findall(r"^\s*(?:from|import) src\.common\.(\w+)", text, flags=re.MULTILINE))
-            | {n for names in re.findall(r"^\s*from src\.common import (.+)$", text, flags=re.MULTILINE)
+    return (set(re.findall(r"^\s*(?:from|import) backend\.common\.(\w+)", text, flags=re.MULTILINE))
+            | {n for names in re.findall(r"^\s*from backend\.common import (.+)$", text, flags=re.MULTILINE)
                for n in re.findall(r"\w+", names)})
 
 
 def test_ui_image_has_every_common_module_it_imports() -> None:
     needed: set[str] = set()
-    todo = set().union(*(common_modules_used(p) for p in (ROOT / "src" / "ui").rglob("*.py")))
+    todo = set().union(*(common_modules_used(p) for p in (ROOT / "frontend").rglob("*.py")))
     while todo:  # also what those modules import themselves
         name = todo.pop()
         needed.add(name)
-        todo |= common_modules_used(ROOT / "src" / "common" / f"{name}.py") - needed
+        todo |= common_modules_used(ROOT / "backend" / "common" / f"{name}.py") - needed
     assert needed == {"plates", "input_checks"}
-    dockerfile = (ROOT / "src/ui/Dockerfile").read_text(encoding="utf-8")
-    allowed = (ROOT / "src/ui/Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
-    for file in [f"src/common/{n}.py" for n in needed] + ["src/common/__init__.py"]:
+    dockerfile = (ROOT / "frontend/Dockerfile").read_text(encoding="utf-8")
+    allowed = (ROOT / "frontend/Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
+    for file in [f"backend/common/{n}.py" for n in needed] + ["backend/__init__.py", "backend/common/__init__.py"]:
         assert re.search(rf"^COPY .*{re.escape(file)}", dockerfile, flags=re.MULTILINE), file
         assert f"!{file}" in allowed, file
 
 
 def test_ui_imports_no_backend_code() -> None:
-    """The UI image has no src/api, src/cv, src/data or src/ml."""
-    for path in (ROOT / "src" / "ui").rglob("*.py"):
-        assert not re.search(r"^\s*(from|import) src\.(api|cv|data|ml|artlab)", path.read_text(encoding="utf-8"),
+    """The UI image has only the shared checks: no backend/api, no database code, no ml."""
+    for path in (ROOT / "frontend").rglob("*.py"):
+        assert not re.search(r"^\s*(from|import) (ml\b|backend\.(?!common))", path.read_text(encoding="utf-8"),
                              flags=re.MULTILINE), path

@@ -1,4 +1,4 @@
-"""Tests for task 2.9: src/ml/noise_floor.py and src/ml/tune.py.
+"""Tests for task 2.9: ml/training/noise_floor.py and ml/training/tune.py.
 
 All data is SYNTHETIC and built in memory (tiny generator fleet / fake series);
 nothing is read from data/ and no xgboost is imported (libomp clash with torch, see train.py).
@@ -12,11 +12,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.data.generator import generate_clean, load_config
-from src.ml import noise_floor as NF
-from src.ml import tune as T
+from ml.data_prep.generator import generate_clean, load_config
+from ml.training import noise_floor as NF
+from ml.training import tune as T
 
-GEN_CFG = load_config(Path("configs/generator.yaml"))
+GEN_CFG = load_config(Path("ml/configs/generator.yaml"))
 
 
 @pytest.fixture(scope="module")
@@ -129,7 +129,7 @@ def test_write_section_appends_then_replaces(tmp_path: Path) -> None:
 def test_test_step_refuses_a_second_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / T.TEST_MARKER).write_text("{}", encoding="utf-8")
     cfg_file = tmp_path / "ml.yaml"
-    cfg_file.write_text(Path("configs/ml.yaml").read_text(encoding="utf-8").replace(
+    cfg_file.write_text(Path("ml/configs/ml.yaml").read_text(encoding="utf-8").replace(
         "model_dir: models ", f"model_dir: {tmp_path} "), encoding="utf-8")
     with pytest.raises(SystemExit, match="already run"):
         T.main(["test", "--config", str(cfg_file)])

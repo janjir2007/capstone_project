@@ -1,4 +1,4 @@
-"""Demo seed tests (task 4.5): src/data/seed_demo.py.
+"""Demo seed tests (task 4.5): backend/database/seed_demo.py.
 
 Part 1 needs no database: the demo is built from the real generator config
 with a FAKE Ridge model (tests/test_serving.py fixture, the pre-2.9 buffers:
@@ -27,21 +27,21 @@ from sqlalchemy import Connection, create_engine, func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api import prediction as P
-from src.api.clock import get_today
-from src.api.config import Contact, to_sqlalchemy_url
-from src.api.db import create_db_engine, database_is_up, get_session
-from src.api.main import create_app
-from src.api.models import ReminderSent
-from src.api.routers.reminders import get_contact
-from src.common.plates import is_valid_plate, normalize_plate
-from src.data import seed_demo as D
-from src.data.generator import DEFAULT_CONFIG, generate_clean, load_config
+from backend.api import prediction as P
+from backend.api.clock import get_today
+from backend.api.config import Contact, to_sqlalchemy_url
+from backend.api.db import create_db_engine, database_is_up, get_session
+from backend.api.main import create_app
+from backend.api.models import ReminderSent
+from backend.api.routers.reminders import get_contact
+from backend.common.plates import is_valid_plate, normalize_plate
+from backend.database import seed_demo as D
+from ml.data_prep.generator import DEFAULT_CONFIG, generate_clean, load_config
 from tests.test_schema import database_url
 from tests.test_serving import model_dir, predictor  # noqa: F401  (fixtures: fake Ridge + real route table)
 
 ROOT = Path(__file__).resolve().parent.parent
-SQL_DIR = ROOT / "src" / "data"
+SQL_DIR = ROOT / "backend" / "database"
 SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002_destinations_name_mn.up.sql",
              "migrations/003_reminders_sent.up.sql", "migrations/004_destinations_name_mn_rest.up.sql",
              "migrations/005_destinations_cross_border.up.sql",
@@ -101,7 +101,7 @@ def test_slot_method_follows_prediction_rules() -> None:
 @pytest.mark.skipif(not (ROOT / "models" / "next_change_model.joblib").exists(),
                     reason="needs the served model files in models/ (git-ignored)")
 def test_real_served_model_builds_a_seedable_demo(clean: pd.DataFrame) -> None:
-    """What `python -m src.data.seed_demo` checks before writing, with the REAL model + buffers."""
+    """What `python -m backend.database.seed_demo` checks before writing, with the REAL model + buffers."""
     real = P.load_predictor(ROOT / "models")
     built = D.build_demo(clean, real, TODAY)
     assert D.problems(D.summary(built, real, TODAY)) == []

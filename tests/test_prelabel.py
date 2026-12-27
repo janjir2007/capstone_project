@@ -1,4 +1,4 @@
-"""Tests for src/cv/prelabel.py on synthetic images with a fake detector (no weights, no network)."""
+"""Tests for ml/vision/prelabel.py on synthetic images with a fake detector (no weights, no network)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from src.cv.ls_export import image_path_from_url
-from src.cv.prelabel import (
+from ml.vision.ls_export import image_path_from_url
+from ml.vision.prelabel import (
     Detection,
     image_key,
     list_photos,
@@ -149,7 +149,7 @@ def test_summarize_predictions_counts_per_threshold() -> None:
 
 # ---------- 3.6a: yolo26n ONNX output -> all boxes (NMS) ----------
 
-from src.cv.prelabel import nms, yolo_boxes  # noqa: E402
+from ml.vision.prelabel import nms, yolo_boxes  # noqa: E402
 
 
 def _yolo_output(cands: list[tuple[float, float, float, float, float]]) -> np.ndarray:

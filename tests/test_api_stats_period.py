@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 
-from src.api.clock import get_today, today_ulaanbaatar
-from src.api.routers.stats import period_start
+from backend.api.clock import get_today, today_ulaanbaatar
+from backend.api.routers.stats import period_start
 from tests.test_api_data import client, pg  # noqa: F401  (fixtures)
 
 
@@ -97,7 +97,7 @@ def test_week_follows_ub_time_not_utc(monkeypatch, utc_now: str, ub_day: date, w
     """The week turns at midnight in Ulaanbaatar: at 16:00 UTC on a Sunday it is already Monday in UB."""
     from datetime import datetime
 
-    import src.api.clock as clock
+    import backend.api.clock as clock
 
     class FrozenUTC(datetime):
         @classmethod

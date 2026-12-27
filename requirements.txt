@@ -8,49 +8,49 @@ pytest==9.1.1
 # --- Database driver (tests/test_schema.py; later also SQLAlchemy's driver)
 psycopg[binary]==3.3.6
 
-# --- Data (src/data/profile_records.py)
+# --- Data (ml/data_prep/profile_records.py)
 pandas==3.0.6
 openpyxl==3.1.5  # not imported directly; pandas.read_excel needs it for .xlsx
 
-# --- CV pre-labeling (src/cv/prelabel.py, task 3.1c)
+# --- CV pre-labeling (ml/vision/prelabel.py, task 3.1c)
 numpy==2.4.6
 pillow==12.3.0
 open-image-models[onnx]==0.6.0  # plate detector chosen in the 5-photo pilot
 onnxruntime==1.30.0  # runtime behind open-image-models (its [onnx] extra)
 
-# --- CV detector fine-tune + evaluation (src/cv/train_detector.py, eval_detector.py, task 3.2)
+# --- CV detector fine-tune + evaluation (ml/vision/train_detector.py, eval_detector.py, task 3.2)
 ultralytics==8.4.170  # YOLO11n / YOLO26n training (AGPL-3.0, see RISK-09)
 torch==2.14.1  # MPS check; installed by ultralytics anyway. CPU-only wheel for CI in task 6.2
-matplotlib==3.11.2  # charts in docs/figures/
+matplotlib==3.11.2  # charts in docs/reports/figures/
 
-# --- CV plate recognition (src/cv/ocr_easyocr.py, char_segment.py, char_cnn.py, task 3.3)
+# --- CV plate recognition (ml/vision/ocr_easyocr.py, char_segment.py, char_cnn.py, task 3.3)
 easyocr==1.7.2  # approach A, Mongolian "mn" -> cyrillic_g2 model (has Ө, Ү); weights ~98 MB download on first use
 opencv-python==5.0.0.93  # cv2: character segmentation; same version ultralytics already installs
 
-# --- API (src/api/, task 4.1). The API Docker image installs requirements-api.txt,
+# --- API (backend/api/, task 4.1). The API Docker image installs backend/requirements.txt,
 # a subset of this file with the SAME pins (checked by tests/test_api.py).
 fastapi==0.142.2
 uvicorn==0.54.0  # ASGI server that runs the app (Dockerfile CMD)
 sqlalchemy==2.1.3
-pydantic==2.13.5  # request/response schemas (src/api/schemas.py, task 4.2); installed by fastapi anyway
+pydantic==2.13.5  # request/response schemas (backend/api/schemas.py, task 4.2); installed by fastapi anyway
 httpx==0.28.1  # not imported directly; fastapi.testclient.TestClient needs it (tests)
 python-multipart==0.0.32  # not imported directly; FastAPI needs it for file uploads (POST /plates/recognize, task 4.3)
 
-# --- Synthetic data generator (src/data/generator.py, task 1.3)
-pyyaml==6.0.3  # reads configs/generator.yaml; already installed by ultralytics
+# --- Synthetic data generator (ml/data_prep/generator.py, task 1.3)
+pyyaml==6.0.3  # reads ml/configs/generator.yaml; already installed by ultralytics
 
-# --- ML baselines + split metrics (src/ml/baselines.py, tasks 2.1–2.3a); 2.3b models use it too
+# --- ML baselines + split metrics (ml/training/baselines.py, tasks 2.1–2.3a); 2.3b models use it too
 scikit-learn==1.9.1
 
-# --- ML models (src/ml/train.py, task 2.3b)
+# --- ML models (ml/training/train.py, task 2.3b)
 xgboost==3.2.0  # macOS needs the OpenMP runtime: brew install libomp (Linux CI has libgomp)
 scipy==1.17.1  # search distributions (scipy.stats); installed by scikit-learn anyway
 joblib==1.6.0  # saves the model to models/; installed by scikit-learn anyway
 
-# --- ML explanation (src/ml/explain.py, task 2.4)
+# --- ML explanation (ml/training/explain.py, task 2.4)
 shap==0.51.0  # newest release for Python 3.11 (0.52+ needs 3.12); installs numba + llvmlite
 
 # --- Model serving (task 4.3): ONNX export on the Mac, onnxruntime in the API image
-onnx==1.23.2  # src/cv/export_onnx.py writes/reads ONNX files (export only, not in the API image)
+onnx==1.23.2  # ml/vision/export_onnx.py writes/reads ONNX files (export only, not in the API image)
 opencv-python-headless==5.0.0.93  # cv2 without GUI libraries for the API image; same version as opencv-python (already installed by easyocr)
 pillow-heif==1.8.1  # HEIC/HEIF photos (iPhone default) for POST /plates/recognize (task 4.4)

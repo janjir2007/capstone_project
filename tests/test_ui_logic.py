@@ -1,4 +1,4 @@
-"""Tests for src/ui/logic.py and src/ui/auth.py (no Streamlit, no network).
+"""Tests for frontend/logic.py and frontend/auth.py (no Streamlit, no network).
 
 All plates, names and phones are invented (RISK-06).
 """
@@ -10,7 +10,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from src.ui import api_client, auth, logic
+from frontend import api_client, auth, logic
 
 SERVICE = {
     "id": 1,
@@ -396,13 +396,13 @@ def test_login_url() -> None:
 
 
 def test_ui_and_api_use_the_same_cookie_name() -> None:
-    from src.api import auth as api_auth
+    from backend.api import auth as api_auth
     assert auth.COOKIE_NAME == api_auth.COOKIE_NAME
 
 
 def test_ui_no_longer_reads_the_password() -> None:
     """8.5r: UI_PASSWORD lives only in the API container now."""
-    ui = Path(__file__).resolve().parent.parent / "src" / "ui"
+    ui = Path(__file__).resolve().parent.parent / "frontend"
     for path in ui.rglob("*.py"):
         assert '"UI_PASSWORD"' not in path.read_text(encoding="utf-8"), path   # no env lookup of it
 
@@ -411,10 +411,10 @@ VIEWS = ("home.py", "record.py", "search.py", "dashboard.py", "card.py", "remind
 
 
 def test_no_streamlit_pages_folder() -> None:
-    """A folder named src/ui/pages/ would let a screen URL open without app.py,
+    """A folder named frontend/pages/ would let a screen URL open without app.py,
     i.e. without the login gate (Streamlit legacy multipage mode). Every screen
     must live in views/; behaviour is tested in test_ui_app.py."""
-    ui = Path(__file__).resolve().parent.parent / "src" / "ui"
+    ui = Path(__file__).resolve().parent.parent / "frontend"
     assert not (ui / "pages").exists()
     assert sorted(p.name for p in (ui / "views").glob("*.py")) == sorted(VIEWS)
 
@@ -999,7 +999,7 @@ def test_receivables_label():
 
 
 def test_plate_display_upper_case_screen_only():
-    """9.16c: upper case on screen, spaces kept (not normalize_plate: that is the DB key, src/common/plates.py)."""
+    """9.16c: upper case on screen, spaces kept (not normalize_plate: that is the DB key, backend/common/plates.py)."""
     assert logic.plate_display("1234 уба") == "1234 УБА"
     assert logic.plate_display("  өү-12 ") == "ӨҮ-12"
     assert logic.plate_display(None) == logic.plate_display("") == "—"

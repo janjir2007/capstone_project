@@ -1,4 +1,4 @@
-"""Tests for the off-server copy (task 8.2c, plan docs/plans/8.2c_plan.md §10).
+"""Tests for the off-server copy (task 8.2c, plan docs/archive/plans/8.2c_plan.md §10).
 
 The real bash scripts run with FAKE `rclone`, `age`, `curl` and `docker` first on PATH (small
 Python scripts written below), so there is no network, no OneDrive, no real key and no container.
@@ -27,9 +27,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-OFFSITE = ROOT / "scripts" / "offsite_backup.sh"
-RESTORE = ROOT / "scripts" / "offsite_restore_test.sh"
-AWK = ROOT / "scripts" / "dump_row_counts.awk"
+OFFSITE = ROOT / "deploy" / "scripts" / "offsite_backup.sh"
+RESTORE = ROOT / "deploy" / "scripts" / "offsite_restore_test.sh"
+AWK = ROOT / "deploy" / "scripts" / "dump_row_counts.awk"
 UB = ZoneInfo("Asia/Ulaanbaatar")
 PING = "https://hc-ping.example/uuid-0000"
 PLACEHOLDER = "FAKE-TOKEN-123"  # stands in for the OneDrive token; must never reach the output
@@ -540,7 +540,7 @@ def test_units_run_at_0320_after_backup_without_starting_it() -> None:
     assert re.search(r"^After=.*ocp-backup\.service", service, re.M)
     assert not re.search(r"^(Wants|Requires|BindsTo)=.*ocp-backup", service, re.M)
     assert "EnvironmentFile=/root/.config/ocp/offsite.env" in service
-    assert "ExecStart=/root/oil-change-predictor/scripts/offsite_backup.sh" in service
+    assert "ExecStart=/root/oil-change-predictor/deploy/scripts/offsite_backup.sh" in service
     assert "Type=oneshot" in service and "TimeoutStartSec=30min" in service
 
 
@@ -666,11 +666,11 @@ def test_shared_awk_counts_rows_per_table() -> None:
 
 def test_both_restore_scripts_use_the_shared_awk() -> None:
     for script in ("restore_test.sh", "offsite_restore_test.sh"):
-        text = (ROOT / "scripts" / script).read_text()
+        text = (ROOT / "deploy" / "scripts" / script).read_text()
         assert "dump_row_counts.awk" in text, script
         assert "/^COPY /" not in text, script  # the rule lives only in the awk file
 
 
 def test_offsite_scripts_are_executable() -> None:
     for name in ("offsite_backup.sh", "offsite_restore_test.sh"):
-        assert os.access(ROOT / "scripts" / name, os.X_OK), name
+        assert os.access(ROOT / "deploy" / "scripts" / name, os.X_OK), name

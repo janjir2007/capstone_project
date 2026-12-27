@@ -1,4 +1,4 @@
-"""Tests for src/cv/ls_export.py (Task 3.1).
+"""Tests for ml/vision/ls_export.py (Task 3.1).
 
 All tasks here are FAKE, shaped like a real Label Studio 1.23.2 full JSON
 export (captured from a smoke test with synthetic images).
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from src.cv.ls_export import (
+from ml.vision.ls_export import (
     boxes_from_task,
     image_path_from_url,
     load_export,

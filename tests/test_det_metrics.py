@@ -1,9 +1,9 @@
-"""Tests for src/cv/det_metrics.py (Task 3.2). All boxes are made up; values checked by hand."""
+"""Tests for ml/vision/det_metrics.py (Task 3.2). All boxes are made up; values checked by hand."""
 
 import numpy as np
 import pytest
 
-from src.cv.det_metrics import (
+from ml.vision.det_metrics import (
     ImageEval,
     average_precision,
     evaluate,

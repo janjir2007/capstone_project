@@ -2,8 +2,8 @@
 
 import pytest
 
-from src.common.input_checks import TYPED_LETTERS, clean_plate, odometer_problem, price_suggestion
-from src.common.plates import PLATE_LETTERS
+from backend.common.input_checks import TYPED_LETTERS, clean_plate, odometer_problem, price_suggestion
+from backend.common.plates import PLATE_LETTERS
 
 
 @pytest.mark.parametrize("km", [11111, 1111111, 11111111, 3_000_001])

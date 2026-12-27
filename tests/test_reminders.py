@@ -23,21 +23,21 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api import prediction as P
-from src.api.clock import get_today
-from src.api.config import PLACEHOLDER_PHONE, ConfigError, Contact, ReminderRules, reminder_contact, reminder_rules
-from src.api.db import get_session
-from src.api.main import create_app
-from src.api.reminders import (is_due, km_check_message, message_mn, messenger_link, reminder_day, segment_of,
+from backend.api import prediction as P
+from backend.api.clock import get_today
+from backend.api.config import PLACEHOLDER_PHONE, ConfigError, Contact, ReminderRules, reminder_contact, reminder_rules
+from backend.api.db import get_session
+from backend.api.main import create_app
+from backend.api.reminders import (is_due, km_check_message, message_mn, messenger_link, reminder_day, segment_of,
                                sms_parts)
-from src.api.routers.reminders import get_contact
-from src.cv import plate_reader as R
+from backend.api.routers.reminders import get_contact
+from ml.vision import plate_reader as R
 from tests.test_api_data import pg  # noqa: F401  (Postgres: schema + 001 + 003 + sample data)
 from tests.test_schema import database_url
 from tests.test_serving import StubRecognizer, model_dir, predictor, visit  # noqa: F401  (fixtures)
 
 ROOT = Path(__file__).resolve().parent.parent
-SQL_DIR = ROOT / "src" / "data"
+SQL_DIR = ROOT / "backend" / "database"
 TODAY = date(2026, 10, 12)
 CONTACT = Contact(name="Geo-Expert", phone="99000001", is_placeholder=False)
 RULES = ReminderRules(reminder_days=75, at_risk_days=150)

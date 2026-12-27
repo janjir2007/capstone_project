@@ -13,8 +13,8 @@ from datetime import date
 import psycopg
 import pytest
 
-from scripts import migrate as M
-from src.api.pace import Reading, flag_of
+from backend.database import migrate as M
+from backend.api.pace import Reading, flag_of
 from tests.test_migrate import SQL_DIR
 from tests.test_schema import database_url
 
@@ -109,7 +109,7 @@ def test_backfill_one_service_reading_per_service(pg: psycopg.Connection) -> Non
 
 
 def test_backfill_flags_match_the_python_rule(pg_009: psycopg.Connection) -> None:
-    """Bad pairs added BEFORE 010 get the same status as src/api/pace.flag_of gives them."""
+    """Bad pairs added BEFORE 010 get the same status as backend/api/pace.flag_of gives them."""
     vid = pg_009.execute("INSERT INTO vehicles (company_id, identifier_type, identifier, plate_normalized) "
                          "VALUES (1, 'plate', '9999 ТЕС', '9999ТЕС') RETURNING id").fetchone()[0]
     km = [(date(2026, 1, 1), 100_000), (date(2026, 2, 1), 99_000),      # lower

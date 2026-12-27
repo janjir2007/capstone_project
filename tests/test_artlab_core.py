@@ -1,7 +1,7 @@
 """Tests for the Artlab core (task 9.6b-2): extract, status, bills, matching, transfers stub.
 
 All data is SYNTHETIC (made-up plates 1234УБА / 5678ОНХ, phones 9911xxxx): the Artlab test DB has
-no plates or phones in its descriptions (docs/artlab_api_notes.md §7), and real receipts are never
+no plates or phones in its descriptions (docs/guides/artlab_api_notes.md §7), and real receipts are never
 used in tests (RISK-06).
 """
 
@@ -12,10 +12,10 @@ from datetime import date
 
 import pytest
 
-from src.artlab import status as S
-from src.artlab.bills import ArtlabBill, parse_bill
-from src.artlab.extract import extract, find_phones, find_plates
-from src.artlab.matching import (
+from backend.artlab import status as S
+from backend.artlab.bills import ArtlabBill, parse_bill
+from backend.artlab.extract import extract, find_phones, find_plates
+from backend.artlab.matching import (
     BOTH,
     CONFLICT,
     MULTIPLE,
@@ -27,7 +27,7 @@ from src.artlab.matching import (
     match_bill,
     window,
 )
-from src.artlab.transfers import Transfer, parse_transfers, pay_later
+from backend.artlab.transfers import Transfer, parse_transfers, pay_later
 
 D = date(2026, 10, 15)
 LOAN = frozenset({"LOAN"})

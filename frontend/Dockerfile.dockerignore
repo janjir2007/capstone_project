@@ -1,0 +1,11 @@
+# Build context allow-list for frontend/Dockerfile (BuildKit uses this file instead
+# of the root .dockerignore). Everything is excluded except the UI code and its
+# requirements, so data, models, photos and .env can never enter the UI image (RISK-06).
+*
+!frontend/
+!backend/__init__.py
+!backend/common/__init__.py
+!backend/common/plates.py
+!backend/common/input_checks.py
+frontend/**/__pycache__
+frontend/Dockerfile*

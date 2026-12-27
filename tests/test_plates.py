@@ -1,11 +1,11 @@
-"""Plate normalization + format check + confidence fallback (src/common/plates.py, tasks 4.2, 3.4).
+"""Plate normalization + format check + confidence fallback (backend/common/plates.py, tasks 4.2, 3.4).
 
 All plates here are made up.
 """
 
 import pytest
 
-from src.common.plates import (
+from backend.common.plates import (
     DEFAULT_CONFIDENCE_THRESHOLD,
     LATIN_TO_CYRILLIC,
     MONGOLIAN_CYRILLIC_CAPITALS,

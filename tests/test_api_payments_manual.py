@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, text
 
-from src.api.clock import get_now
+from backend.api.clock import get_now
 from tests.test_api_data import client, pg, service_body  # noqa: F401  (fixtures)
 
 UB = timezone(timedelta(hours=8))

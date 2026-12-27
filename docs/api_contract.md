@@ -4,9 +4,9 @@
 - Extends PROJECT_STATE §8 "API contract" with exact fields. The live, always
   current version is the OpenAPI page of the running API: `http://localhost:8000/docs`.
 - Field names follow [`data_dictionary.md`](data_dictionary.md). Code:
-  [`src/api/schemas.py`](../src/api/schemas.py).
+  [`backend/api/schemas.py`](../backend/api/schemas.py).
 - **"Today"** = current date in Ulaanbaatar (UTC+8), computed by the API, not by the database.
-- **Forgiving matching** (`src/api/matching.py`): company names ignore case and extra
+- **Forgiving matching** (`backend/api/matching.py`): company names ignore case and extra
   spaces (`"  говь  ТЭЭВЭР ххк"` = `"Говь Тээвэр ХХК"`); fleet numbers ignore case, all
   spaces **and dashes** (v0.5): `"ht 12"` = `"HT12"` = `"HT-12"`, in lookup and in `POST /services`.
 
@@ -37,7 +37,7 @@
 | `marked_unpaid_at` | datetime with offset \| null | v0.22: when «Авлага» was pressed (kept after a later «Төлсөн») |
 | `unpaid_since` | datetime with offset \| null | v0.22: only with `unpaid`: the earlier of «Авлага» pressed and saved + `PAYMENT_DUE_HOURS` |
 
-**Payment rule (v0.22, task 9.16b, `src/api/payments.py` `manual_status`)**, in this order:
+**Payment rule (v0.22, task 9.16b, `backend/api/payments.py` `manual_status`)**, in this order:
 1. saved before migration 013 (`payment_tracked` false) → **null**
 2. `paid_at` set, **or `price_mnt` = 0** (nothing owed) → `paid`
 3. «Авлага» pressed (`marked_unpaid_at` set) → `unpaid`
@@ -68,7 +68,7 @@ A service without a price can be `unpaid` (counted, adds 0 ₮). Setting `PAYMEN
 | `pace` | Pace \| null | v0.18 (task 9.14a): km/day + the dates of the latest service; null without services |
 | `readings` | Reading[] | v0.18: the 5 newest meter readings (every source), newest first |
 
-**Pace** (v0.18, task 9.14a; rules in `src/api/pace.py`)
+**Pace** (v0.18, task 9.14a; rules in `backend/api/pace.py`)
 
 | Field | Type | Note |
 |---|---|---|
@@ -130,14 +130,14 @@ Method rules (checked on the newest service, in this order):
 
 `b0` = median days between visits in the training data (53 days on the current synthetic data, task 2.9 export);
 `b1` = 17,500 km ÷ route km/day (D-035, D-049); `ridge` = the 2.4b model with inputs from
-`src/common/features.py`. All numbers are from SYNTHETIC training data until real calibration (D-050).
+`backend/common/features.py`. All numbers are from SYNTHETIC training data until real calibration (D-050).
 
 ## Endpoints
 
 ### `GET /vehicles/lookup?q=`
 `q` = plate or fleet number (any spacing / case) or phone (8 digits, `+976` and
 separators allowed). A valid phone is searched as a phone; anything else as a plate
-(normalized by `src/common/plates.py`) **and** as a fleet number.
+(normalized by `backend/common/plates.py`) **and** as a fleet number.
 
 - **200** `{query, match_type: "plate"|"fleet_no"|"phone", normalized, vehicles: VehicleCard[]}`
   - plate → 0 or 1 vehicle; fleet number → every truck with that number (unique only per
@@ -325,7 +325,7 @@ latest service has no `odometer_km` (mine trucks, engine hours only) and phones 
 | `basis` | `pace` \| `fixed` | v0.18 |
 | `segment` | `new` \| `returning` \| `loyal` \| `at_risk` | segment on `as_of` (the rule above); the UI shows «Эрсдэлтэй» by it |
 | `messenger_ready` | bool | v0.20 (task 9.15a): an unused, unexpired One-Time Notification token exists for this truck → `POST /reminders/{service_id}/messenger` can send it. Always **false** while `MESSENGER_OTN_ENABLED=false` |
-| `message_mn` | string | the Mongolian text (`src/api/reminders.py`). v0.21 (TXT-1 B): «Сайн байна уу! {plate}: {date}-нд {oil} тос солиулсан. Дахин солих хугацаа боллоо. Wolf Oil: {CONTACT_PHONE}» — **2 SMS parts** (UCS-2) with a usual plate, also with the longest oil name seen (v0.18–0.20: 3 parts, with «Гео-Эксперт») |
+| `message_mn` | string | the Mongolian text (`backend/api/reminders.py`). v0.21 (TXT-1 B): «Сайн байна уу! {plate}: {date}-нд {oil} тос солиулсан. Дахин солих хугацаа боллоо. Wolf Oil: {CONTACT_PHONE}» — **2 SMS parts** (UCS-2) with a usual plate, also with the longest oil name seen (v0.18–0.20: 3 parts, with «Гео-Эксперт») |
 
 Removed in v0.15: `stage`. Removed in v0.13: `method`, `buffer_days`, `predicted_date`, `days_left`, `status`.
 
@@ -394,7 +394,7 @@ the truck a pace: it leaves this list and its reminder day moves.
 yet, no odometer (mine truck), or the phone asked to stop
 
 ### Messenger km bot (v0.20, task 9.15a-2)
-Plan: `docs/plans/9.15a_plan.md`. Code: `src/api/routers/messenger.py`, `src/api/messenger/`.
+Plan: `docs/archive/plans/9.15a_plan.md`. Code: `backend/api/routers/messenger.py`, `backend/api/messenger/`.
 **Off by default** (`MESSENGER_ENABLED=false`, `MESSENGER_OTN_ENABLED=false`).
 
 `GET /messenger/webhook?hub.mode=&hub.verify_token=&hub.challenge=` — Meta's set-up check. **Public**
@@ -426,7 +426,7 @@ saved **flagged `plate_mismatch`**. No truck at all (v0.21) → «Энэ дуг�
 «Баярлалаа, манай ажилтан шалгаад холбогдоно.», nothing stored.
 
 Get Started button (v0.21): every postback is handled as above, whatever its payload.
-`scripts/messenger_get_started.py` prints the Page's current payload + greeting and sets `GET_STARTED`
+`backend/tools/messenger_get_started.py` prints the Page's current payload + greeting and sets `GET_STARTED`
 (+ a short greeting if none) only when the Page has no Get Started button.
 
 `POST /reminders/{service_id}/messenger` — internal (behind the login). Sends the reminder text
@@ -489,7 +489,7 @@ the sync's copy in our database (`artlab_bills`); the API never calls Artlab. `l
 
 ### Login: `GET/POST /auth/login` · `GET /auth/logout` · `GET /auth/check` (v0.14, task 8.5r, D-117)
 The only API routes besides `/health` that Caddy makes public. Not used by the UI's data code;
-`src/api/routers/auth.py`. Without `UI_PASSWORD` in the API's env: no login (check always 200).
+`backend/api/routers/auth.py`. Without `UI_PASSWORD` in the API's env: no login (check always 200).
 
 - `GET /auth/login?next=/path` → **200** HTML form (password, «Намайг сана» ticked) · **303** to `next` if already logged in
 - `POST /auth/login` (form: `password`, `remember=1`, `next`) → **303** to `next` + cookie
@@ -522,11 +522,11 @@ The only API routes besides `/health` that Caddy makes public. Not used by the U
 | 0.13 | 2026-10-29 | Task 9.5b: **breaking** for `GET /reminders/due` (month stages: `stage`, `days_since`, `odometer_km`, `target_km` added; `method`, `buffer_days`, `predicted_date`, `days_left`, `status` removed; no 503). `POST /reminders/{id}/sent` needs `?stage=`. New `GET/POST/DELETE /reminders/stops`. `at_risk` = 90+ days since the latest service everywhere (card, search, stats, reminders). New setting `CONTACT_PHONE` (falls back to `GEO_EXPERT_PHONE`). Migration 006 |
 | 0.14 | 2026-10-30 | Task 8.5r (D-117): `/auth/login`, `/auth/logout`, `/auth/check` (additive; data endpoints unchanged and still private). API settings `UI_PASSWORD` + `AUTH_SECRET` |
 | 0.15 | 2026-11-02 | Task 9.5c (D-119): **breaking** — one reminder per service at `REMINDER_DAYS` (75) after the latest service replaces the 1m/2m/3m stages: `stage` removed from `GET /reminders/due` items; `POST /reminders/{id}/sent` takes no `?stage=` (stores `single`); old 1m/2m/3m rows count as sent. `channel` added to the sent row (additive). `at_risk` = `AT_RISK_DAYS` (150)+ days everywhere. New settings `REMINDER_DAYS`, `AT_RISK_DAYS` (bad value or `AT_RISK_DAYS <= REMINDER_DAYS` → the API does not start). Migration 007 |
-| 0.16 | 2026-11-02 | Task 9.6b-4: Artlab payments, **additive + read only**. ServiceOut gets `payment_status`, `amount_due`, `match_confidence` (card `history` / `last_service`, lookup cards, search rows; null in the `POST /services` answer and before the first successful sync). `GET /vehicles/search?payment_status=`. New `GET /payments/unpaid`, `GET /payments/sync-status`. Needs migrations 008 + 009 (run `scripts.migrate` before the new API starts) |
+| 0.16 | 2026-11-02 | Task 9.6b-4: Artlab payments, **additive + read only**. ServiceOut gets `payment_status`, `amount_due`, `match_confidence` (card `history` / `last_service`, lookup cards, search rows; null in the `POST /services` answer and before the first successful sync). `GET /vehicles/search?payment_status=`. New `GET /payments/unpaid`, `GET /payments/sync-status`. Needs migrations 008 + 009 (run `backend.database.migrate` before the new API starts) |
 | 0.17 | 2026-11-02 | Task 9.12-1: **additive, read only**. New `GET /stats/period?period=today\|week\|month&as_of=` (services, new vehicles = first-ever service, liters, reminders sent; week = Monday to today, UB). `GET /vehicles/search?segment=` (truck filter, same segment rule). `at_risk_days` added to `GET /stats/segments` |
 | 0.18 | 2026-11-04 | Task 9.14a-2: per-truck km/day engine. ServiceOut `target_km` now **stored** (+ `interval_km`; `OIL_INTERVAL_KM` default 12000, was 15000; older services 15000 by migration 010). VehicleCard `pace` + `readings` (additive). `GET /reminders/due`: `send_on` = the km/day reminder day when the pace is known (meaning change; else 75 days as before) + `next_due_date`, `rate_per_day`, `pace_source`, `basis` (additive); `target_km` nullable. New: `POST /vehicles/{id}/readings`, `DELETE /readings/{id}`, `GET /km-checks/due`, `POST /km-checks/{service_id}/sent`. `GET /stats/period` + `km_checks_sent` (additive). Settings `REMINDER_LEAD_DAYS` (5), `KM_CHECK_DAYS` (34) |
 | 0.19 | 2026-11-04 | Task 9.14a-3: `POST /vehicles/{id}/readings/preview` (additive): what a reading would give, nothing stored — for the UI's confirm step |
-| 0.20 | 2026-11-04 | Task 9.15a-2: Messenger km bot, **additive, off by default**. New `GET/POST /messenger/webhook` (public via Caddy, signed only) and `POST /reminders/{service_id}/messenger` (OTN, behind `MESSENGER_OTN_ENABLED`). `messenger_ready` in `GET /reminders/due` items. Reading `source` `messenger` now written; `flag_reason` + `plate_mismatch`; reminder `channel` + `messenger`. `DELETE /readings/{id}` also removes `messenger` readings. Settings `MESSENGER_ENABLED`, `MESSENGER_OTN_ENABLED`, `META_*`. Needs migration 011 (run `scripts.migrate` before the new API starts). KmCheck `message_mn` **unchanged** (the m.me text is 9.15a-3) |
+| 0.20 | 2026-11-04 | Task 9.15a-2: Messenger km bot, **additive, off by default**. New `GET/POST /messenger/webhook` (public via Caddy, signed only) and `POST /reminders/{service_id}/messenger` (OTN, behind `MESSENGER_OTN_ENABLED`). `messenger_ready` in `GET /reminders/due` items. Reading `source` `messenger` now written; `flag_reason` + `plate_mismatch`; reminder `channel` + `messenger`. `DELETE /readings/{id}` also removes `messenger` readings. Settings `MESSENGER_ENABLED`, `MESSENGER_OTN_ENABLED`, `META_*`. Needs migration 011 (run `backend.database.migrate` before the new API starts). KmCheck `message_mn` **unchanged** (the m.me text is 9.15a-3) |
 | 0.21 | 2026-11-05 | Task 9.15a-3: new `GET /readings/flagged`, `POST /readings/{id}/reviewed` (needs migration 012, `reviewed_at`). Reminder `message_mn` = TXT-1 B (2 SMS, no «Гео-Эксперт»). KmCheck `message_mn` with the m.me link when `MESSENGER_ENABLED=true` + `MESSENGER_PAGE_USERNAME` (new optional setting), else the dated text ending «Wolf Oil: {contact}». Bot reply for an unknown plate: «Энэ дугаар манай бүртгэлд олдсонгүй. … {contact} руу залгана уу.» |
-| 0.22 | 2026-11-11 | Task 9.16b-2: manual payment per service. Needs **migration 013** (`price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked`; run `scripts.migrate` before the new API starts). ServiceOut `payment_status` now the manual status (**meaning change**: + `pending`; null = saved before 013; `paid_later` / `unknown` no longer produced), `amount_due` = price while `unpaid`, `match_confidence` always null; new `price_mnt`, `paid_at`, `marked_unpaid_at`, `unpaid_since` (additive); also in the `POST /services` answer. `POST /services` + optional `price_mnt`. New `POST /services/{id}/payment`, `PUT /services/{id}/price`, `GET /payments/receivables`. `GET /vehicles/search?payment_status=` on the manual status (+ `pending`). New setting `PAYMENT_DUE_HOURS` (24). `GET /payments/unpaid` + `/sync-status` (Artlab) unchanged |
+| 0.22 | 2026-11-11 | Task 9.16b-2: manual payment per service. Needs **migration 013** (`price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked`; run `backend.database.migrate` before the new API starts). ServiceOut `payment_status` now the manual status (**meaning change**: + `pending`; null = saved before 013; `paid_later` / `unknown` no longer produced), `amount_due` = price while `unpaid`, `match_confidence` always null; new `price_mnt`, `paid_at`, `marked_unpaid_at`, `unpaid_since` (additive); also in the `POST /services` answer. `POST /services` + optional `price_mnt`. New `POST /services/{id}/payment`, `PUT /services/{id}/price`, `GET /payments/receivables`. `GET /vehicles/search?payment_status=` on the manual status (+ `pending`). New setting `PAYMENT_DUE_HOURS` (24). `GET /payments/unpaid` + `/sync-status` (Artlab) unchanged |
 | 0.23 | 2026-12-27 | Airtable task 1: `POST /services` checks the km (**stricter**: impossible or not higher than the last → 422) + new optional `odometer_replaced`; a new plate's `identifier` is stored normalized. No migration |
