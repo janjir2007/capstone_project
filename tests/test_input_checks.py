@@ -2,7 +2,8 @@
 
 import pytest
 
-from backend.common.input_checks import TYPED_LETTERS, clean_plate, odometer_problem
+from backend.common.input_checks import (PHONE_WRONG, TYPED_LETTERS, clean_plate, is_debt, odometer_problem,
+                                         phone_problem)
 from backend.common.plates import PLATE_LETTERS
 
 
@@ -48,3 +49,23 @@ def test_blank_plate_is_an_error() -> None:
 def test_typed_letters_do_not_change_the_model_letters() -> None:
     assert TYPED_LETTERS - PLATE_LETTERS == frozenset("ЗИЛЯ")
     assert len(PLATE_LETTERS) == 21  # the trained recognizer has 10 digits + these 21
+
+
+# ---------------------------------------------------------------- Airtable task 3: phones and debts
+
+
+@pytest.mark.parametrize("raw", ["99110001", "+976 9911-0001", "88110001", "55110001", "60110001", "77110001"])
+def test_callable_phone(raw: str) -> None:
+    assert phone_problem(raw) is None
+
+
+@pytest.mark.parametrize("raw", ["", "утасгүй", "9911000", "991100011", "11110001", "01110001", "40110001",
+                                 "99999999", "88888888", "9911000a"])
+def test_phone_nobody_can_call(raw: str) -> None:
+    assert phone_problem(raw) == PHONE_WRONG
+
+
+@pytest.mark.parametrize(("paid", "price", "debt"), [
+    (True, 80000, False), (False, 80000, True), (False, None, True), (False, 0, False), (True, 0, False)])
+def test_is_debt(paid: bool, price: int | None, debt: bool) -> None:
+    assert is_debt(paid, price) is debt

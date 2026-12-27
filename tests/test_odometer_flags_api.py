@@ -26,7 +26,7 @@ def broken(client: TestClient, day: str, **extra: object) -> dict:  # noqa: F811
 
 def refused(client: TestClient, **body: object) -> str:  # noqa: F811
     r = client.post("/services", json={"identifier": PLATE, "company_name": "Test", "oil_grade": "10W-40",
-                                       "liters": 30, **body})
+                                       "liters": 30, "driver_phone": "99110009", **body})
     assert r.status_code == 422, r.text
     return str(r.json()["detail"])
 

@@ -16,7 +16,9 @@ Steps, all in ONE transaction (either everything is saved or nothing):
    (task 9.14a: stored, so a later change of the setting does not move old targets; none for mine
    trucks), plus its 'service' odometer reading, checked against the service before it.
 6. task 9.15a: its Messenger ref code (the m.me link of its km-check SMS); none for mine trucks.
-7. task 9.16b: optional price_mnt; the answer carries the payment status («Хүлээгдэж байна», or
+7. Airtable task 3: not fully paid needs a driver phone, a paying company a running contract and an approver
+   (schemas.ServiceCreate + backend/api/contracts.py); paid = true sets paid_at at once.
+8. task 9.16b: optional price_mnt; the answer carries the payment status («Хүлээгдэж байна», or
    «Төлсөн» for price 0).
 
 Task 9.16b, manual payment (migration 013, plan docs/archive/plans/9.16b_plan.md):
@@ -35,6 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.api.clock import get_now, get_today
+from backend.api.contracts import contract_runs
 from backend.api.config import oil_interval_km, payment_due_hours
 from backend.api.db import get_session
 from backend.api.history import service_reading, service_records
@@ -44,7 +47,7 @@ from backend.api.models import Company, Destination, ServiceRecord, Vehicle
 from backend.api.payments import MANUAL_PAID
 from backend.api.routers.vehicles import service_out
 from backend.api.schemas import PaymentIn, PriceIn, ServiceCreate, ServiceCreated, ServiceOut
-from backend.common.input_checks import clean_plate, odometer_problem
+from backend.common.input_checks import NO_CONTRACT, PHONE_NEEDED, clean_plate, is_debt, odometer_problem
 from backend.common.plates import normalize_plate
 
 router = APIRouter(tags=["services"])
@@ -54,7 +57,7 @@ TodayDep = Annotated[date, Depends(get_today)]
 NowDep = Annotated[datetime, Depends(get_now)]
 
 
-def unprocessable(message: str) -> HTTPException:
+def unprocessable(message: str | dict[str, str]) -> HTTPException:
     """422 for a request that is well-formed but breaks a business rule."""
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, message)
 
@@ -197,6 +200,9 @@ def create_service(
     if service_date > today:
         raise unprocessable(f"service_date {service_date} is in the future (today is {today})")
 
+    if body.payer == "company" and not contract_runs(session.get(Company, body.payer_company_id), today):
+        raise unprocessable(NO_CONTRACT)
+
     route = resolve_route(session, body)
     vehicle = find_vehicle(session, body)
     if vehicle is not None and not force:
@@ -232,6 +238,12 @@ def create_service(
         oil_changer=body.oil_changer,
         photo_ref=body.photo_ref,
         price_mnt=body.price_mnt,  # 9.16b; payment_tracked = true (column default)
+        paid_at=now if body.paid else None,
+        payer=body.payer,
+        payer_company_id=body.payer_company_id,
+        approved_by_name=body.approved_by_name,
+        approved_by_position=body.approved_by_position,
+        approved_by_phone=body.approved_by_phone,
     )
     session.add(record)
     try:
@@ -271,6 +283,15 @@ def tracked_service(session: Session, service_id: int) -> ServiceRecord:
     return record
 
 
+def keep_reachable(record: ServiceRecord, driver_phone: str | None) -> None:
+    """Airtable task 3: a change after saving must not leave a debt without a phone. The phone sent with it
+    is saved when the service has none. 422 phone_needed otherwise. Services saved before task 3 are free."""
+    if record.driver_phone is None:
+        record.driver_phone = driver_phone
+    if record.payer is not None and record.driver_phone is None and is_debt(record.paid_at is not None, record.price_mnt):
+        raise unprocessable({"code": "phone_needed", "message": PHONE_NEEDED})
+
+
 @router.post("/services/{service_id}/payment", response_model=ServiceOut)
 def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowDep) -> ServiceOut:
     """«Төлсөн» / «Авлага» / «Буцаах» on one service (any of the truck's services, not only the newest).
@@ -292,6 +313,7 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
         record.paid_at = None
     else:  # undo_paid
         record.paid_at = None
+    keep_reachable(record, body.driver_phone)
     session.commit()
     session.refresh(record)
     return service_out(record, now, payment_due_hours())
@@ -303,6 +325,7 @@ def set_price(service_id: int, body: PriceIn, session: SessionDep, now: NowDep) 
     price 0 makes it «Төлсөн» (nothing owed)."""
     record = tracked_service(session, service_id)
     record.price_mnt = body.price_mnt
+    keep_reachable(record, body.driver_phone)
     session.commit()
     session.refresh(record)
     return service_out(record, now, payment_due_hours())

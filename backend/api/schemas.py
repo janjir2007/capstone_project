@@ -9,14 +9,16 @@ Rules enforced here:
 - destination: at most one of destination_id / destination_raw (9.5a: optional, was exactly one, D-033)
 - destination_raw only -> route is required (D-039)
 - driver_phone normalized to 8 digits, no +976 (D-019)
+- not fully paid -> driver_phone; a paying company -> its approver (Airtable task 3, input_checks.debt_problems)
 """
 
-import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+
+from backend.common.input_checks import debt_problems, normalize_phone, phone_problem
 
 Route = Literal["ub_city", "mn_china", "mn_russia", "mine_site", "mixed"]
 Segment = Literal["new", "returning", "loyal", "at_risk"]
@@ -24,24 +26,19 @@ Segment = Literal["new", "returning", "loyal", "at_risk"]
 # paid_later / unknown are the Artlab values (task 9.6b-4), kept for a later Artlab fill, not produced now.
 PaymentStatus = Literal["paid", "unpaid", "pending", "paid_later", "unknown"]
 PaymentAction = Literal["paid", "unpaid", "undo_paid"]
+Payer = Literal["driver", "company"]  # Airtable task 3
 MAX_PRICE_MNT = 100_000_000  # 9.16b: catches a typo of extra zeros (plan R3)
 MatchConfidence = Literal["both", "plate", "phone"]
 
-PHONE_SEPARATORS = re.compile(r"[\s\-().]")
 
-
-def normalize_phone(raw: str) -> str:
-    """Return a Mongolian phone number as 8 digits, e.g. '+976 9911-0001' -> '99110001'.
-
-    Removes spaces, dashes, dots and brackets, then a leading +976 / 976
-    country code. Raises ValueError if the result is not exactly 8 digits.
-    """
-    phone = PHONE_SEPARATORS.sub("", raw)
-    for prefix in ("+976", "976"):
-        if phone.startswith(prefix) and len(phone) == len(prefix) + 8:
-            phone = phone[len(prefix):]
-    if not re.fullmatch(r"[0-9]{8}", phone):
-        raise ValueError("phone must be 8 digits (Mongolian number, +976 optional)")
+def _callable_phone(value: str | None) -> str | None:
+    """A phone somebody will be called on: 8 digits, and not a filler like 99999999 (Airtable task 3)."""
+    if value is None:
+        return None
+    phone = normalize_phone(value)
+    problem = phone_problem(phone)
+    if problem is not None:
+        raise ValueError(problem)
     return phone
 
 
@@ -112,10 +109,19 @@ class ServiceCreate(BaseModel):
     price_mnt: int | None = Field(default=None, ge=0, le=MAX_PRICE_MNT, strict=True,
                                   description="Total price in MNT (whole number, 0-100 000 000); optional")
 
-    @field_validator("driver_phone")
+    # Airtable task 3 (migration 015): who pays. Partly paid = paid false.
+    paid: bool = Field(default=False, description="true = the full price was paid now («Төлсөн»); needs price_mnt")
+    payer: Payer = Field(default="driver", description="Who pays what is owed. company: only with a running contract")
+    payer_company_id: int | None = Field(default=None, description="Required with payer = company (GET /companies)")
+    approved_by_name: OptionalText = Field(default=None, description="Who approved it at the company; required with "
+                                                                     "payer = company, like the next two")
+    approved_by_position: OptionalText = None
+    approved_by_phone: OptionalText = None
+
+    @field_validator("driver_phone", "approved_by_phone")
     @classmethod
     def _phone_is_mongolian(cls, value: str | None) -> str | None:
-        return None if value is None else normalize_phone(value)
+        return _callable_phone(value)
 
     @model_validator(mode="after")
     def _check_rules(self) -> "ServiceCreate":
@@ -129,6 +135,15 @@ class ServiceCreate(BaseModel):
             raise ValueError("give at most one of destination_id or destination_raw")
         if self.destination_raw is not None and self.route is None:
             raise ValueError("route is required when the destination is free text (D-039)")
+        company_fields = (self.payer_company_id, self.approved_by_name, self.approved_by_position, self.approved_by_phone)
+        if self.payer == "driver" and any(value is not None for value in company_fields):
+            raise ValueError("payer driver takes no payer_company_id and no approver")
+        problems = debt_problems(
+            paid=self.paid, price_mnt=self.price_mnt, driver_phone=self.driver_phone, payer=self.payer,
+            payer_company_id=self.payer_company_id, approved_by_name=self.approved_by_name,
+            approved_by_position=self.approved_by_position, approved_by_phone=self.approved_by_phone)
+        if problems:
+            raise ValueError(" ".join(problems))
         return self
 
 
@@ -189,6 +204,12 @@ class ServiceOut(BaseModel):
     unpaid_since: datetime | None = Field(
         None, description="When it became «Авлага» (earlier of «Авлага» pressed and saved + PAYMENT_DUE_HOURS); "
                           "only when payment_status = unpaid")
+    # Airtable task 3 (migration 015)
+    payer: Payer | None = Field(None, description="Who pays; null = saved before v0.25 (the new rules do not apply)")
+    payer_company: "CompanyOut | None" = Field(None, description="The paying company (payer = company)")
+    approved_by_name: str | None = None
+    approved_by_position: str | None = None
+    approved_by_phone: str | None = None
     # Task 9.14a (migration 010): STORED when the service is saved (was computed when shown, 9.5a).
     interval_km: int | None = Field(None, description="OIL_INTERVAL_KM in force when the service was saved "
                                                       "(15000 for services saved before 9.14a); null for mine trucks")
@@ -642,6 +663,13 @@ class PaymentIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: PaymentAction
+    driver_phone: OptionalText = Field(default=None, description="Saved when the service has no phone yet; needed when "
+                                                                 "unpaid / undo_paid would leave a debt without one")
+
+    @field_validator("driver_phone")
+    @classmethod
+    def _phone_is_mongolian(cls, value: str | None) -> str | None:
+        return _callable_phone(value)
 
 
 class PriceIn(BaseModel):
@@ -651,6 +679,13 @@ class PriceIn(BaseModel):
 
     price_mnt: int | None = Field(ge=0, le=MAX_PRICE_MNT, strict=True,
                                   description="Total price in MNT (whole number); null clears it")
+    driver_phone: OptionalText = Field(default=None, description="As in POST .../payment: when a price that was 0 "
+                                                                 "becomes a debt")
+
+    @field_validator("driver_phone")
+    @classmethod
+    def _phone_is_mongolian(cls, value: str | None) -> str | None:
+        return _callable_phone(value)
 
 
 class TruckReceivableOut(BaseModel):
@@ -666,6 +701,9 @@ class TruckReceivableOut(BaseModel):
     oldest_unpaid_since: datetime
     driver_phone: str | None = Field(description="Newest «Авлага» service with a phone (on screen only, never Excel)")
     service_ids: list[int] = Field(description="Oldest first")
+    payer_companies: list[str] = Field(default=[], description="Companies that pay some of it (v0.25); [] = the driver pays")
+    approver_name: str | None = Field(None, description="Who approved the newest company-paid one")
+    approver_phone: str | None = None
 
 
 class ReceivablesOut(BaseModel):

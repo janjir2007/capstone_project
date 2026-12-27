@@ -378,7 +378,9 @@ def client(pg: Connection, model_dir: Path) -> Iterator[TestClient]:  # noqa: F8
 
 def new_service(client: TestClient, plate: str, day: str, km: int = 100_000, phone: str | None = "99110009",
                 **extra: object) -> dict:
-    """POST /services without a destination (9.5a form)."""
+    """POST /services without a destination (9.5a form). No phone -> price 0: a debt needs one (015)."""
+    if phone is None:
+        extra = {"price_mnt": 0, **extra}
     r = client.post("/services", json={"identifier": plate, "company_name": "Test 9.5c", "service_date": day,
                                        "odometer_km": km, "oil_grade": "10W-40", "liters": 36.5,
                                        "driver_phone": phone, **extra})
@@ -554,7 +556,8 @@ def test_post_service_finds_fleet_truck_without_dash(client: TestClient) -> None
     r = client.post("/services", json={"identifier_type": "fleet_no", "identifier": "ht 12",
                                        "company_name": "Өмнөд Уурхай ХХК", "service_date": "2026-10-01",
                                        "engine_hours": 9000, "oil_grade": "15W-40", "liters": 60,
-                                       "destination_raw": "Оюу толгой", "route": "mine_site"})
+                                       "destination_raw": "Оюу толгой", "route": "mine_site",
+                                       "driver_phone": "99110009"})
     assert r.status_code == 201, r.text
     assert (r.json()["vehicle_id"], r.json()["vehicle_created"]) == (5, False)
 

@@ -27,7 +27,7 @@ from backend.api.db import create_db_engine
 from backend.api.messenger.logs import install_log_filter
 from backend.api.messenger.send import GraphSender
 from backend.api.prediction import load_predictor
-from backend.api.routers import (auth, destinations, health, km_checks, messenger, payments, plates, readings, reminders,
+from backend.api.routers import (auth, companies, destinations, health, km_checks, messenger, payments, plates, readings, reminders,
                              services, stats, vehicles)
 from ml.vision.plate_reader import PlateRecognizer
 
@@ -82,6 +82,7 @@ def create_app(engine: Engine | None = None, model_dir: Path | None = None) -> F
     app.include_router(services.router)
     app.include_router(stats.router)
     app.include_router(destinations.router)
+    app.include_router(companies.router)  # Airtable task 3: who can pay
     app.include_router(plates.router)
     app.include_router(reminders.router)
     app.include_router(payments.router)  # task 9.6b-4: Artlab payments, read only

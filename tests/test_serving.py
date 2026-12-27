@@ -363,7 +363,8 @@ def client(pg: Connection, model_dir: Path) -> Iterator[TestClient]:  # noqa: F8
 def new_service(client: TestClient, plate: str, day: str, km: int, destination: str) -> int:
     dest_id = next(d["id"] for d in client.get("/destinations").json() if d["name"] == destination)
     r = client.post("/services", json={"identifier": plate, "company_name": "Test 4.3", "service_date": day,
-                                       "odometer_km": km, "oil_grade": "15W-40", "liters": 38, "destination_id": dest_id})
+                                       "odometer_km": km, "oil_grade": "15W-40", "liters": 38, "destination_id": dest_id,
+                                       "driver_phone": "99110009"})
     assert r.status_code == 201, r.text
     return r.json()["vehicle_id"]
 
