@@ -15,12 +15,15 @@ screen, because Streamlit drops the state of widgets not drawn in the last run.
 import base64
 import html
 import io
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import date
+from typing import Any
 
 import streamlit as st
 from PIL import Image, UnidentifiedImageError  # pillow: installed with streamlit
 
+from backend.common.input_checks import PHONE_WRONG, PRICE_NEEDED
 from frontend import api_client, auth, logic
 
 # Folder is "views", NOT "pages": Streamlit auto-runs a folder named pages/
@@ -113,6 +116,7 @@ h2, h3 {font-size: 14px !important; font-weight: 600 !important; color: var(--mu
 .st-key-f_odometer_km button, .st-key-f_engine_hours button {display: none;}  /* typed, not stepped (mockup) */
 .sub-note {font-size: 13px; color: var(--muted); margin-top: -8px;}
 .warn-note {font-size: 13px; font-weight: 500; color: #A05A00;}
+.pay-line {font-size: 16px; font-weight: 600; color: var(--ink);}  /* who pays and how much, above «Хадгалах» */
 .price-big {font-size: 28px; font-weight: 700; color: var(--ink);}  /* the typed price, so a missing 000 is seen */
 
 /* buttons: primary 54 px, radius 16, soft blue glow; secondary grey; tertiary = text link */
@@ -714,6 +718,13 @@ def payment_pill_html(service: dict) -> str:
     return f'<span class="pill-st pay" style="color:{fg};background:{bg}">{text}</span>'
 
 
+def company_payer_html(service: dict) -> str:
+    """Airtable task 3: who owes it, only when that is a company (the driver is the usual case)."""
+    if service.get("payer") != "company":
+        return ""
+    return f'<div class="s">{html.escape(logic.payer_text(service))}</div>'
+
+
 def render_history(history: list[dict]) -> None:
     """«Түүх»: timeline, newest first (blue dot), date + km, then oil · liters,
     then the payment pill (9.6b-5, only when payments are connected)."""
@@ -725,7 +736,7 @@ def render_history(history: list[dict]) -> None:
         rows = "".join(
             f'<div><div class="h"><span class="d">{html.escape(s.get("service_date", ""))}</span>'
             f'<span class="km">{html.escape(logic.service_meter_text(s))}</span></div>'
-            f'<div class="s">{html.escape(_history_sub(s))}</div>{payment_pill_html(s)}</div>'
+            f'<div class="s">{html.escape(_history_sub(s))}</div>{payment_pill_html(s)}{company_payer_html(s)}</div>'
             for s in history
         )
         html_block(f'<div class="tl">{rows}</div>')
@@ -736,7 +747,9 @@ def render_history(history: list[dict]) -> None:
 PAY_MSG = "pay_msg"      # (where, level, text): shown once in that block
 PAY_UNDO = "pay_undo"    # service id whose «Буцаах» waits for «Тийм»
 PAY_EDIT = "pay_edit"    # service id whose price field is open
+PAY_FIRST = "pay_first"  # service id whose «Төлсөн» waits for that price
 PAY_TYPED = "pay_typed"  # True = that field was edited since it was opened
+PAY_PHONE = "pay_phone"  # Airtable task 3: {id, where, action or price}: waits for the driver's phone
 PAY_ASK = "pay_ask"      # the open «Үнэ … зөв үү?» of that field (logic.price_question + where)
 
 
@@ -744,15 +757,37 @@ def _pay_say(where: str, level: str, text: str) -> None:
     st.session_state[PAY_MSG] = (where, level, text)
 
 
-def on_payment(service_id: int, action: str, where: str) -> None:
-    """«Төлсөн» / «Авлага» / «Буцаах» (after «Тийм»). The screen reloads the card on the next draw."""
-    st.session_state.pop(PAY_UNDO, None)
+def on_payment(service_id: int, action: str, where: str, phone: str | None = None) -> None:
+    """«Төлсөн» / «Авлага» / «Буцаах» (after «Тийм»). The screen reloads the card on the next draw.
+    A debt needs a phone and «Төлсөн» needs a price (Airtable task 3): the API says so, the panel asks for it."""
+    for key in (PAY_UNDO, PAY_PHONE):
+        st.session_state.pop(key, None)
     try:
-        api_client.set_payment(service_id, action)
+        api_client.set_payment(service_id, action, phone)
     except api_client.ApiError as exc:
+        if logic.phone_is_needed(exc.status, exc.detail):
+            st.session_state[PAY_PHONE] = {"id": service_id, "where": where, "action": action}
+        elif logic.price_is_needed(exc.status, exc.detail):
+            on_price_first(service_id, where)
         _pay_say(where, "error", logic.payment_error_text(exc.status, exc.detail))
     else:
         _pay_say(where, "success", logic.PAYMENT_DONE[action])
+
+
+def on_phone_save(where: str) -> None:
+    """The phone the panel asked for: send the same change again with it."""
+    waiting = st.session_state.get(PAY_PHONE) or {}
+    phone = logic.clean_phone(st.session_state.get(f"pay_phone_{where}"))
+    if phone is None:
+        _pay_say(where, "error", PHONE_WRONG)
+    elif "action" in waiting:
+        on_payment(waiting["id"], waiting["action"], where, phone)
+    else:
+        _send_price(waiting["id"], where, waiting["price"], phone)
+
+
+def on_phone_cancel() -> None:
+    st.session_state.pop(PAY_PHONE, None)
 
 
 def on_undo_ask(service_id: int) -> None:
@@ -769,8 +804,14 @@ def on_price_open(service_id: int, where: str, price: int | None) -> None:
     st.session_state[f"pay_price_{where}"] = logic.price_input_text(price)
 
 
+def on_price_first(service_id: int, where: str) -> None:
+    """Open the empty price field because «Төлсөн» needs it."""
+    on_price_open(service_id, where, None)
+    st.session_state[PAY_FIRST] = service_id
+
+
 def on_price_close() -> None:
-    for key in (PAY_EDIT, PAY_ASK, PAY_TYPED):
+    for key in (PAY_EDIT, PAY_ASK, PAY_TYPED, PAY_FIRST):
         st.session_state.pop(key, None)
 
 
@@ -801,25 +842,84 @@ def price_total(typed: int | None) -> int | None:
     return logic.service_total(typed) if st.session_state.get(PAY_TYPED) else typed
 
 
-def on_price_save(service_id: int, where: str, kept: int | None = None) -> None:
-    """PUT /services/{id}/price; an empty field clears the price. A typed total of
+def on_price_save(service_id: int, where: str, kept: int | None = None) -> bool:
+    """PUT /services/{id}/price; True = saved. An empty field clears the price. A typed total of
     10 000-99 999 is asked about first; ``kept`` = that number, confirmed with «Тийм, 85 000₮»."""
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if error:
         _pay_say(where, "error", error)
-        return
+        return False
     low = logic.price_question(value) if st.session_state.get(PAY_TYPED) else None
     if low and value != kept:
         st.session_state[PAY_ASK] = {**low, "where": where}
-        return
-    value = price_total(value)
+        return False
+    return _send_price(service_id, where, price_total(value))
+
+
+def save_first_price(service_id: int, where: str, kept: int | None = None) -> int | None:
+    """Save the price that «Төлсөн» waits for. The amount saved (0 = free, already «Төлсөн»), or None when
+    nothing was saved: empty, not a number, a question is open, or the API refused."""
+    value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
+    if value is None and not error:
+        _pay_say(where, "error", PRICE_NEEDED)
+        return None
+    total = price_total(value)  # before saving: that closes the field
+    return total if on_price_save(service_id, where, kept) else None
+
+
+def on_price_then_paid(service_id: int, where: str, kept: int | None = None) -> None:
+    """Card / dashboard: the price first, then the «Төлсөн» that was pressed."""
+    if save_first_price(service_id, where, kept):  # not for 0: nothing owed, «Төлсөн» by itself
+        on_payment(service_id, "paid", where)
+
+
+def _send_price(service_id: int, where: str, value: int | None, phone: str | None = None) -> bool:
+    """PUT the full amount (already converted); True = saved."""
+    st.session_state.pop(PAY_PHONE, None)
     try:
-        api_client.set_price(service_id, value)
+        api_client.set_price(service_id, value, phone)
     except api_client.ApiError as exc:
+        if logic.phone_is_needed(exc.status, exc.detail):  # 0₮ became a debt
+            st.session_state[PAY_PHONE] = {"id": service_id, "where": where, "price": value}
         _pay_say(where, "error", logic.payment_error_text(exc.status, exc.detail))
-        return
+        return False
     on_price_close()
     _pay_say(where, "success", "Үнийг хадгаллаа." if value is not None else "Үнийг арилгалаа.")
+    return True
+
+
+def show_pay_message(where: str) -> None:
+    """The waiting message of this block, once."""
+    msg = st.session_state.get(PAY_MSG)
+    if msg and msg[0] == where:
+        st.session_state.pop(PAY_MSG, None)
+        getattr(st, msg[1])(msg[2])
+
+
+def price_field(sid: int, where: str, save: Callable[..., Any], first: bool = False) -> None:
+    """The open price field with «Болих» / «Хадгалах», or its «Үнэ … зөв үү?». ``save`` is called with
+    (sid, where[, confirmed number]). ``first`` = «Төлсөн» waits for this price, so it cannot stay empty."""
+    st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder=logic.PRICE_HINT, live="100ms",
+                  on_change=on_price_typed, help=None if first else "Хоосон бол үнийг арилгана.")
+    value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
+    if error:
+        html_block(f'<div class="warn-note">{html.escape(error)}</div>')
+    elif value is not None:
+        html_block(f'<div class="price-big">{logic.money_text(price_total(value))}</div>')
+    if first:
+        html_block(f'<div class="sub-note" style="margin-top:0">{html.escape(logic.PRICE_THEN_PAID)}</div>')
+    ask = open_price_question(where)
+    if ask:
+        st.warning(ask["text"])
+        st.button("Үнэ засах", key=f"pay_price_fix_{where}", type="primary", width="stretch",
+                  on_click=on_price_ask_close)
+        st.button(ask["yes"], key=f"pay_price_ok_{where}", width="stretch",
+                  on_click=save, args=(sid, where, ask["value"]))
+        return
+    with st.container(horizontal=True, key=f"pay_btns_price_{where}"):
+        st.button("Болих", key=f"pay_price_cancel_{where}", width="stretch", on_click=on_price_close)
+        st.button("Хадгалах", key=f"pay_price_save_{where}", type="primary", width="stretch",
+                  on_click=save, args=(sid, where))
 
 
 def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: bool = True) -> bool:
@@ -841,16 +941,27 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
         if msg:
             getattr(st, msg[1])(msg[2])
         note = f'<div class="note">{html.escape(view["note"])}</div>' if view["note"] else ""
+        who = logic.payer_text(service) if view["status"] != "paid" or service.get("payer") == "company" else ""
+        note += f'<div class="note">{html.escape(who)}</div>' if who else ""
         html_block(f'<div class="payb"><div class="top"><span class="pill-st" style="color:{view["fg"]};'
                    f'background:{view["bg"]}">{html.escape(view["label"])}</span>'
                    f'<span class="amt">{html.escape(view["price"])}</span></div>{note}</div>')
+        waiting = st.session_state.get(PAY_PHONE)
+        if waiting and (waiting["id"], waiting["where"]) == (sid, where):
+            st.text_input("Жолоочийн утас", key=f"pay_phone_{where}", placeholder="9911 2233", live="100ms")
+            with st.container(horizontal=True, key=f"pay_btns_phone_{where}"):
+                st.button("Болих", key=f"pay_phone_no_{where}", width="stretch", on_click=on_phone_cancel)
+                st.button("Хадгалах", key=f"pay_phone_yes_{where}", type="primary", width="stretch",
+                          on_click=on_phone_save, args=(where,))
+            return True
+        first = st.session_state.get(PAY_FIRST) == sid
         if st.session_state.get(PAY_UNDO) == sid:
             st.warning("«Төлсөн» гэснээ буцаах уу?")
             with st.container(horizontal=True, key=f"pay_btns_undo_{where}"):
                 st.button("Үгүй", key=f"pay_undo_no_{where}", width="stretch", on_click=on_undo_cancel)
                 st.button("Тийм, буцаах", key=f"pay_undo_yes_{where}", type="primary", width="stretch",
                           on_click=on_payment, args=(sid, "undo_paid", where))
-        elif view["actions"]:
+        elif view["actions"] and not first:
             with st.container(horizontal=True, key=f"pay_btns_{where}"):
                 for action in view["actions"]:
                     label = logic.PAYMENT_ACTION_LABELS[action]
@@ -862,25 +973,7 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
                                   type="primary" if action == "paid" else "secondary",
                                   on_click=on_payment, args=(sid, action, where))
         if st.session_state.get(PAY_EDIT) == sid:
-            st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder=logic.PRICE_HINT, live="100ms",
-                          on_change=on_price_typed, help="Хоосон бол үнийг арилгана.")
-            value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
-            if error:
-                html_block(f'<div class="warn-note">{html.escape(error)}</div>')
-            elif value is not None:
-                html_block(f'<div class="price-big">{logic.money_text(price_total(value))}</div>')
-            ask = open_price_question(where)
-            if ask:
-                st.warning(ask["text"])
-                st.button("Үнэ засах", key=f"pay_price_fix_{where}", type="primary", width="stretch",
-                          on_click=on_price_ask_close)
-                st.button(ask["yes"], key=f"pay_price_ok_{where}", width="stretch",
-                          on_click=on_price_save, args=(sid, where, ask["value"]))
-                return True
-            with st.container(horizontal=True, key=f"pay_btns_price_{where}"):
-                st.button("Болих", key=f"pay_price_cancel_{where}", width="stretch", on_click=on_price_close)
-                st.button("Хадгалах", key=f"pay_price_save_{where}", type="primary", width="stretch",
-                          on_click=on_price_save, args=(sid, where))
+            price_field(sid, where, on_price_then_paid if first else on_price_save, first)
         else:
             st.button("Үнэ засах" if service.get("price_mnt") is not None else "Үнэ оруулах",
                       key=f"pay_price_open_{where}", type="tertiary", icon=":material/edit:",

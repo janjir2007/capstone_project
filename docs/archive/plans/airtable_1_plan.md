@@ -1,7 +1,7 @@
 # Airtable task 1: km, price and plate checks — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (or subagent-driven-development).
-> Steps use checkboxes. STATUS: approved by Ari 2026-12-27, built. Not deployed before task 2.
+> Steps use checkboxes. STATUS: approved by Ari 2026-12-27, built. Deployed with task 2 on 2026-12-27 (`0459abd`).
 
 **Goal:** A made-up km, a price without its last zeros and a Latin plate are caught before they are saved.
 

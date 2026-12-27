@@ -10,6 +10,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
+from backend.common.input_checks import PHONE_NEEDED, PHONE_WRONG, PRICE_NEEDED
 from frontend import api_client, auth, logic
 
 SERVICE = {
@@ -217,6 +218,8 @@ def _filled(**overrides) -> dict:
         liters=28.54,
         driver_name="",
         driver_phone="99110001",
+        paid="unpaid",
+        payer="driver",
     )
     form.update(overrides)
     return form
@@ -274,9 +277,9 @@ def test_payload_engine_hours_only() -> None:
 
 def test_payload_errors_for_empty_form() -> None:
     _, errors = logic.build_service_payload("plate", "  ", True, logic.empty_form())
-    assert len(errors) == 4  # identifier, meter, oil, liters (plate: company is automatic, T8; 9.5a: no destination)
+    assert len(errors) == 5  # identifier, meter, oil, liters, paid or not (plate: company is automatic, T8; 9.5a: no destination)
     _, errors = logic.build_service_payload("fleet_no", "  ", True, logic.empty_form())
-    assert len(errors) == 5  # + company (fleet number)
+    assert len(errors) == 6  # + company (fleet number)
 
 
 # --- target km + odometer check (9.5a) -------------------------------------------------
@@ -886,7 +889,8 @@ def test_price_texts():
 
 
 def test_build_payload_sends_price_only_when_given():
-    form = {**logic.empty_form(), "odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0}
+    form = {**logic.empty_form(), "odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "paid": "unpaid",
+            "payer": "driver", "driver_phone": "99110001"}
     payload, errors = logic.build_service_payload("plate", "1234 УБА", True, {**form, "price_mnt": "85 000"})
     assert not errors and payload["price_mnt"] == 85000
     payload, errors = logic.build_service_payload("plate", "1234 УБА", True, form)
@@ -939,12 +943,17 @@ def test_unpaid_notice():
     assert logic.unpaid_notice(None) is None
     assert logic.unpaid_notice({"history": [_svc("pending"), _svc(None)]}) is None
     one = logic.unpaid_notice({"history": [{**_svc("unpaid"), "service_date": "2026-11-12"}]})
-    assert one == {"text": "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй", "amount": "80 000₮", "service_ids": [7]}
+    assert one == {"text": "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй", "amount": "80 000₮", "service_ids": [7],
+                   "need_price": []}
     two = logic.unpaid_notice({"history": [
         {"id": 9, "payment_status": "unpaid", "price_mnt": None, "service_date": "2026-11-20"},
         {"id": 7, "payment_status": "unpaid", "price_mnt": 80000, "service_date": "2026-11-12"}]})
     assert two["text"] == "Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй" and two["service_ids"] == [7, 9]
     assert two["amount"] == "нийт 2 үйлчилгээ · 80 000₮ · Үнэ оруулаагүй: 1"
+    assert two["need_price"] == []  # saved before Airtable task 3: paid without a price, as before
+    new = logic.unpaid_notice({"history": [{"id": 9, "payment_status": "unpaid", "price_mnt": None, "payer": "driver",
+                                            "service_date": "2026-12-28"}]})
+    assert new["need_price"] == [(9, "2026-12-28")]
 
 
 def test_receivable_tiles_and_rows():
@@ -957,7 +966,7 @@ def test_receivable_tiles_and_rows():
     (row,) = logic.receivable_rows(body)
     assert row == {"vehicle_id": 3, "plate": "1234 УБА", "company": "Говь", "amount": "160 000₮",
                    "what": "2 үйлчилгээ · Үнэ оруулаагүй: 1", "service": logic.service_age_text("2026-11-05"),
-                   "phone": "9911 2233", "tel": "tel:99112233"}
+                   "phone": "9911 2233", "tel": "tel:99112233", "payer": "", "approver": "", "approver_tel": None}
     assert row["service"].startswith("11-05-ны үйлчилгээ · ") and "11-13" not in row["service"]  # never unpaid_since
     (only_unpriced,) = logic.receivable_rows({"trucks": [{"identifier": "9012 УБТ", "services": 1, "amount_mnt": 0,
                                                           "services_no_price": 1}]})
@@ -1029,7 +1038,7 @@ def test_service_total(typed, total, asked) -> None:
 
 
 def test_payload_has_the_full_amount() -> None:
-    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224"}
+    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224", "paid": "paid"}
     payload, errors = logic.build_service_payload("plate", "1234УБА", False, form)
     assert errors == [] and payload["price_mnt"] == 1_224_000
     assert form["price_mnt"] == "1 224"          # the field is not rewritten, so nothing converts twice
@@ -1076,3 +1085,40 @@ def test_fast_km_not_calculated_across_a_broken_visit() -> None:
     assert logic.fast_km_question(900_000, _km_card(("2026-12-20", None), ("2026-11-17", 200_000)), today) is None
     assert logic.fast_km_question(900_000, _km_card(("2026-12-20", 1_111_111), ("2026-11-17", 200_000)), today)
     assert logic.fast_km_question(900_000, None, today) is None
+
+
+# --- Airtable task 3: who pays ----------------------------------------------------------------
+
+COMPANY = {"payer": "company", "payer_company_id": 901, "approved_by_name": " Туршилт Б. ",
+           "approved_by_position": "Менежер", "approved_by_phone": "99110003"}
+
+
+@pytest.mark.parametrize(("form", "sent", "problems"), [
+    ({"paid": None}, {}, [logic.CHOOSE_PAID]),
+    ({"paid": "paid", "price_mnt": "150000"}, {"paid": True}, []),
+    ({"paid": "paid", "price_mnt": "150000", "driver_phone": ""}, {"paid": True}, []),
+    ({"paid": "paid"}, {"paid": True}, [PRICE_NEEDED]),
+    ({"paid": None, "price_mnt": "0", "driver_phone": ""}, {}, []),          # a free job is not asked
+    ({"driver_phone": " "}, {}, [PHONE_NEEDED]),
+    ({"driver_phone": "12345678"}, {}, [PHONE_WRONG]),
+    ({"payer": None}, {}, [logic.CHOOSE_PAYER]),
+    (COMPANY, {**COMPANY, "approved_by_name": "Туршилт Б."}, []),
+    ({**COMPANY, "driver_phone": ""}, {**COMPANY, "approved_by_name": "Туршилт Б."}, [PHONE_NEEDED]),
+    ({**COMPANY, "paid": "paid", "price_mnt": "150000"}, {"paid": True}, []),  # left over from before: not sent
+    ({**COMPANY, "price_mnt": "0"}, {}, []),
+])
+def test_payment_part_of_the_payload(form: dict, sent: dict, problems: list[str]) -> None:
+    payload, errors = logic.build_service_payload("plate", "0001 ТЕС", True, _filled(**form))
+    names = {"paid", *COMPANY}
+    assert ({k: v for k, v in payload.items() if k in names}, errors) == (sent, problems)
+
+
+@pytest.mark.parametrize(("form", "line"), [
+    ({"price_mnt": "555"}, "Жолооч төлнө · 9911 0001 · 555 000₮"),
+    ({"driver_phone": None}, "Жолооч төлнө · утас оруулаагүй · Үнэ оруулаагүй"),
+    ({"paid": "paid", "price_mnt": "555"}, "Төлсөн · 555 000₮"), ({"paid": "paid"}, None),
+    ({"price_mnt": "0"}, "Үнэгүй · 0₮"), ({"paid": None, "price_mnt": "555"}, None), ({"price_mnt": "abc"}, None),
+    ({**COMPANY, "price_mnt": "555"}, "Тест Гэрээт ХХК төлнө · 555 000₮ · баталсан: Туршилт Б."),
+    ({**COMPANY, "payer_company_id": None}, None), ({"payer": None}, None)])
+def test_payment_line(form: dict, line: str | None) -> None:
+    assert logic.payment_line(_filled(**form), [{"id": 901, "name": "Тест Гэрээт ХХК"}]) == line

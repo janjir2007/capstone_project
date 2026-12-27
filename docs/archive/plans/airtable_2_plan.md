@@ -1,7 +1,7 @@
 # Airtable task 2: broken and replaced odometers — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: approved by Ari 2026-12-27 and built. Not deployed.
+> STATUS: approved by Ari 2026-12-27, built, deployed the same day (`0459abd`). Cleanup done: 7 km, 2 prices, 19 plates.
 
 **Goal:** A truck whose odometer does not work is saved with an honest tick, still gets a reminder by days, and
 km per day is never calculated across a replaced odometer.

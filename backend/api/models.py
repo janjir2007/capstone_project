@@ -32,6 +32,9 @@ class Company(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Airtable task 3 (migration 015): set with backend.tools.company_contract, never by the app.
+    has_contract: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    contract_end: Mapped[date | None]  # last day, included; None = no end date
 
 
 class Vehicle(Base):
@@ -99,8 +102,16 @@ class ServiceRecord(Base):
     # False = saved before 9.16b (no payment status). The DB default is true for new rows.
     payment_tracked: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
+    # Airtable task 3 (migration 015): who pays. None = saved before it, and none of its rules apply.
+    payer: Mapped[str | None] = mapped_column(Text, server_default="driver")
+    payer_company_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("companies.id"))
+    approved_by_name: Mapped[str | None] = mapped_column(Text)
+    approved_by_position: Mapped[str | None] = mapped_column(Text)
+    approved_by_phone: Mapped[str | None] = mapped_column(Text)
+
     vehicle: Mapped[Vehicle] = relationship()
     destination: Mapped[Destination | None] = relationship()
+    payer_company: Mapped[Company | None] = relationship()
 
 
 class ReminderSent(Base):

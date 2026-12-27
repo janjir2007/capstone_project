@@ -1,10 +1,10 @@
 # PROJECT_STATE — "Oil Change Predictor" (Geo-Expert LLC)
 
-- **Version:** 2.22
-- **Last updated:** 2026-11-05
+- **Version:** 2.23
+- **Last updated:** 2026-12-27 (Airtable tasks 1 + 2 live; only the lines about them, 9.16b/c and the server version were updated)
 - **Phase:** POST-CAPSTONE — real daily tool for Geo-Expert. Demo data wiped 11-05 → every record from now on is real.
 - **Live:** https://app.geoexpert.mn (the old sslip.io address is no longer served)
-- **Health:** 🟢 9.15a-2, 9.15a-3, 9.16a deployed 11-05. Migrations on server up to **012**. API contract **v0.21**. Messenger bot ON in Meta dev mode (only app-role users). Artlab payments ⏸ blocked on Artlab (no sales endpoint).
+- **Health:** 🟢 Airtable tasks 1 + 2 deployed 12-27, server on `0459abd`. Migrations on server up to **014**. API contract **v0.24**. 64 services after the cleanup. Messenger bot ON in Meta dev mode (only app-role users). Artlab payments ⏸ blocked on Artlab (no sales endpoint).
 
 > Structure: §0–§9 = CURRENT truth. The ARCHIVE at the end is v2.18 unchanged (capstone). Where they disagree, §0–§9 win. v2.22 adds D-134–D-143. D-117…D-126 live only in v2.20 (never committed) → Ari to upload v2.20 so PM can copy them in.
 
@@ -17,7 +17,7 @@
 3. **Artlab:** blocked. Daily sales are inventory sales in Artlab's financial system and have no API endpoint (Ider, 11-05). API user has full read+write rights and cannot be restricted. Payment status = manual in our app until then (9.16b).
 4. **Deadlines:** first real truck → day-34 km check ~5 weeks later. **Before the first real km check:** App Review done, or remove MESSENGER_PAGE_USERNAME (link off). CallPro auto SMS (9.11) live before **2027-01-16**.
 5. **Next for Ari:** record the first real truck; answer A/B/C for payments (§7.1); check DigitalOcean backups (§7.2); Viber questions to Ider; Meta portfolio + verification; switch off old n8n workflow; show `git status` of the Mac repo (shows ✗).
-6. **Next Claude Code task:** 9.16b (unpaid check) after A/B/C answer, or 8.2c off-server backup after the DO check.
+6. **Next Claude Code task:** Airtable task 3 (debt rules), plan waits for Ari: docs/archive/plans/airtable_3_plan.md. Order after it: 5, 7, 4, 6.
 
 ### How we work
 - PM chat plans, writes short briefs (goal, deliverable, done-when, do-not), reviews handoffs critically. Ari pastes briefs into Claude Code and handoffs back.
@@ -83,7 +83,12 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | 9.15b | AI replies in Messenger | Later |
 | 9.16a | One-page plate screen | ✅ deployed 11-05, phone-tested (commit/CI link not recorded) |
 | 9.16a-x | Opt-in browser test test_reminder_and_km_check_lists_fit_phone fails (also before 9.16a) | ⏳ small check |
-| 9.16b | Unpaid check (manual payment status, warning on plate screen + «Төлсөн») | ⏳ needs Ari's A/B/C (§7.1); migration 013 → photos 014 if built first |
+| 9.16b / 9.16c | Manual payment status («Төлсөн» / «Авлага»), price, dashboard «Төлбөр» | ✅ live (migration 013; docs/archive/plans/9.16b_plan.md) |
+| AT-1 | Airtable task 1: km, price and plate checks; total price typed in thousands (555 → 555 000₮) | ✅ deployed 12-27, PR #3, `0459abd` (docs/archive/plans/airtable_1_plan.md) |
+| AT-2 | Airtable task 2: «Спидометр ажиллахгүй», replaced odometer, «Км зөв үү?» above 1 500 km/day; migration 014 | ✅ deployed 12-27, same PR (docs/archive/plans/airtable_2_plan.md) |
+| AT-2 cleanup | One-time fix of old records: 7 made-up km, 2 prices, 19 plate spellings | ✅ done 12-27; 64 services; old values kept in table `cleanup_airtable_2` |
+| AT-3 | Airtable task 3: debt rules (phone, payer, contract companies); migration 015 | 🔨 built 12-27 on branch `airtable-3-debt-rules`, not merged, not deployed (docs/archive/plans/airtable_3_plan.md) |
+| AT-5, 7, 4, 6 | Filters and stock · sales · Airtable sync · SMS name + CallPro (in this order) | not started |
 | OPS-1 | Server reboot (Ubuntu says restart required) | ⏳ quiet time, after backup |
 | OPS-2 | Switch off old n8n Messenger workflow | ⏳ Ari |
 
@@ -101,7 +106,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | D-139 | 11-05 | Artlab: API user has full read+write rights, cannot be restricted (Ider). Connection geoexpert (connId 81188084654280219) has 12 POS bills ever (2025-02-21…03-27) and 0 invoices; daily sales are inventory sales in the financial system with no API endpoint → payment matching blocked on Artlab. Credentials stay only in the sync container (.env, never API); allow-list now incl. GET /invoices + GET /info/branches; probes print counts only; no timers; never Postman with this account. Possible workaround to ask: Account transaction report on the receivables account (per-company Авлага) | APPROVED (PM) |
 | D-140 | 11-05 | 9.16a plate screen as in §1. Payment status will be marked by hand in our app until Artlab works (9.16b); unpaid label = «Авлага», paid = «Төлсөн» | APPROVED by Ari |
 | D-141 | 11-05 | Domain = app.geoexpert.mn (geoexpert.mn registered + DNS at Datacom, nameservers dns.mn). Only an A record app → 168.144.143.203 added; website (@, www → 202.131.4.3) and Google/mail records untouched. DOMAIN in .env switched; Caddy got the certificate; Meta webhook = https://app.geoexpert.mn/messenger/webhook | DONE |
-| D-142 | 11-05 | Migrations: 011 Messenger, 012 reading reviewed_at. Next free = 013 (whichever of 9.16b / 9.2 is built first) | NOTED |
+| D-142 | 11-05 | Migrations: 011 Messenger, 012 reading reviewed_at. Next free = 013 (whichever of 9.16b / 9.2 is built first). Update 12-27: 013 = payment, 014 = odometer flags, 015 planned for AT-3 → photos (9.2) take the next free number | NOTED |
 | D-143 | 11-05 | Process: plans saved as docs/archive/plans/*.md; secrets typed by Ari on the server with nano (not echo, not chat, not screenshots); check .env with name + length only (`awk -F= '/^NAME/{print $1, length($2)}' .env`); Caddyfile change → `restart caddy` | APPROVED (PM) |
 
 ---
@@ -135,7 +140,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 - DB shell: `docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'`.
 - .env (names only): UI_PASSWORD, AUTH_SECRET, DOMAIN=app.geoexpert.mn, OLD_DOMAIN, GEO_EXPERT_PHONE/CONTACT_PHONE, OIL_INTERVAL_KM=12000, optional REMINDER_DAYS/AT_RISK_DAYS/REMINDER_LEAD_DAYS/KM_CHECK_DAYS; MESSENGER_ENABLED=true, MESSENGER_OTN_ENABLED (not set = false), MESSENGER_PAGE_USERNAME=WolfCenterMongolia; META_VERIFY_TOKEN (64), META_GRAPH_VERSION=v27.0, META_PAGE_TOKEN (206), META_APP_SECRET (32), META_PAGE_ID (15); ARTLAB_URL/USER/PASS (sync only). Each name exactly once.
 - systemd timers: ocp-backup (19:00 UTC), ocp-messenger-cleanup (19:30 UTC = 03:30 UB). ocp-artlab-* NOT installed.
-- Migrations up to **012**. API contract **v0.21** (docs/api_contract.md = source of truth). CI ubuntu-24.04.
+- Migrations up to **014**. API contract **v0.24** (docs/api_contract.md = source of truth). CI ubuntu-24.04.
 - Messenger script: `… exec api python -m backend.tools.messenger_get_started` (prints payload/greeting, never the token).
 
 ---

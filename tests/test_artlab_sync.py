@@ -208,8 +208,8 @@ def test_nightly_relinks_a_bill_once_the_service_exists(pg):
     assert bills_table(pg)[7][:2] == (None, "none")
     vid = pg.execute("INSERT INTO vehicles (company_id, identifier_type, identifier, plate_normalized) "
                      "VALUES (1, 'plate', '7777ННН', '7777ННН') RETURNING id").fetchone()[0]
-    pg.execute("INSERT INTO service_records (vehicle_id, service_date, odometer_km, oil_grade, liters) "
-               "VALUES (%s, '2026-10-16', 5000, '15W-40', 30)", (vid,))
+    pg.execute("INSERT INTO service_records (vehicle_id, service_date, odometer_km, oil_grade, liters, driver_phone) "
+               "VALUES (%s, '2026-10-16', 5000, '15W-40', 30, '99110009')", (vid,))
     Y.run("nightly", client_for(FakeArtlab([])), pg, cfg(), date(2026, 10, 18))
     assert bills_table(pg)[7][:2] == ("plate", None)
 

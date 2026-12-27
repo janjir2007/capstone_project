@@ -12,7 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
-from backend.common.input_checks import clean_plate, odometer_problem
+from backend.common.input_checks import (PHONE_WRONG, clean_plate, debt_problems, normalize_phone,
+                                         odometer_problem, phone_problem)
 
 # --- Labels (UI text in Mongolian) ------------------------------------------
 
@@ -772,6 +773,8 @@ FORM_FIELDS = (
     "driver_name",
     "driver_phone",
     "price_mnt",  # 9.16b: «Нийт үнэ (₮)», optional, never pre-filled (prices change)
+    # Airtable task 3, never pre-filled either: "paid" = PAID / UNPAID / None (nothing chosen yet)
+    "paid", "payer", "payer_company_id", "approved_by_name", "approved_by_position", "approved_by_phone",
 )  # 9.5a: no destination / route (the DB columns and old values stay)
 
 
@@ -889,7 +892,94 @@ def build_service_payload(
         errors.append(price_error)
     elif price is not None:
         payload["price_mnt"] = service_total(price)  # the only conversion on this form
+    if not price_error:
+        fields, problems = _payment_fields(form, payload.get("price_mnt"))
+        payload.update(fields)
+        errors.extend(problems)
     return payload, errors
+
+
+# --- Airtable task 3: who pays ------------------------------------------------
+
+PAID, UNPAID = "paid", "unpaid"
+PAID_LABELS = {PAID: "Төлсөн", UNPAID: "Төлөөгүй"}
+PAYER_LABELS = {"driver": "Жолооч", "company": "Компани"}
+CHOOSE_PAID = "Төлбөр төлсөн эсэхийг сонгоно уу."
+CHOOSE_PAYER = "Хэн төлөхийг сонгоно уу."
+PARTLY_PAID = "Дутуу төлсөн бол «Төлөөгүй» гэж сонгоно."
+NO_PRICE_NO_PAID = "Үнэ оруулаагүй тул «Төлсөн» гэж сонгох боломжгүй."
+PAYER_IS_FINAL = "Хадгалсны дараа төлөгчийг апп дээр солих боломжгүй."
+COMPANIES_NOT_LOADED = "Гэрээт компанийн жагсаалтыг уншиж чадсангүй."
+
+
+def _payment_fields(form: dict[str, Any], price: int | None) -> tuple[dict[str, Any], list[str]]:
+    """The payment part of a POST /services body, and what is missing (Mongolian).
+
+    ``price`` = the full amount. 0 = a free job: nothing is asked or sent. Company fields left over from an
+    earlier «Компани» are not sent when the driver pays or it is paid.
+    """
+    errors = []
+    phone = _clean(form.get("driver_phone"))
+    if phone and phone_problem(phone):
+        errors.append(PHONE_WRONG)
+    if price == 0:
+        return {}, errors
+    choice, payer = form.get("paid"), form.get("payer")
+    if choice not in PAID_LABELS:
+        return {}, [CHOOSE_PAID, *errors]
+    if choice == UNPAID and payer not in PAYER_LABELS:
+        errors.insert(0, CHOOSE_PAYER)
+    company = {name: None for name in ("payer_company_id", "approved_by_name", "approved_by_position",
+                                       "approved_by_phone")}
+    by_company = choice == UNPAID and payer == "company"
+    if by_company:
+        company = {name: _clean(form.get(name)) for name in company}
+        if company["approved_by_phone"] and phone_problem(company["approved_by_phone"]) and PHONE_WRONG not in errors:
+            errors.append(PHONE_WRONG)
+    errors += debt_problems(paid=choice == PAID, price_mnt=price, driver_phone=phone,
+                            payer="company" if by_company else "driver", **company)
+    if by_company:
+        return {"payer": "company", **company}, errors
+    return ({"paid": True} if choice == PAID else {}), errors
+
+
+def payment_line(form: dict[str, Any], companies: list[dict]) -> str | None:
+    """The one line above «Хадгалах»: who pays and how much. None until that is known."""
+    price, error = parse_price(form.get("price_mnt"))
+    if error:
+        return None
+    price = service_total(price)
+    amount = price_text(price)
+    if price == 0:
+        return "Үнэгүй · 0₮"
+    if form.get("paid") == PAID:
+        return None if price is None else f"Төлсөн · {amount}"
+    if form.get("paid") != UNPAID:
+        return None
+    if form.get("payer") == "driver":
+        return f"Жолооч төлнө · {phone_text(_clean(form.get('driver_phone'))) or 'утас оруулаагүй'} · {amount}"
+    name = next((c["name"] for c in companies if c["id"] == form.get("payer_company_id")), None)
+    if form.get("payer") != "company" or name is None:
+        return None
+    approver = _clean(form.get("approved_by_name"))
+    return f"{name} төлнө · {amount}" + (f" · баталсан: {approver}" if approver else "")
+
+
+def payer_text(service: dict | None) -> str:
+    """«Төлөгч: Жолооч» / «Төлөгч: Компани · <name> · баталсан: <person> (<position>) 9911 0002»; '' for a
+    service saved before task 3."""
+    service = service or {}
+    if service.get("payer") != "company":
+        return "Төлөгч: Жолооч" if service.get("payer") == "driver" else ""
+    return (f"Төлөгч: Компани · {(service.get('payer_company') or {}).get('name') or NOT_GIVEN} · баталсан: "
+            f"{service.get('approved_by_name')} ({service.get('approved_by_position')}) "
+            f"{phone_text(service.get('approved_by_phone'))}")
+
+
+def clean_phone(raw: Any) -> str | None:
+    """'9911 0001' -> '99110001'; None when nobody can be called on it."""
+    text = _clean(raw)
+    return None if text is None or phone_problem(text) else normalize_phone(text)
 
 
 # --- Errors ------------------------------------------------------------------
@@ -1240,12 +1330,32 @@ PAYMENT_CONFLICTS: dict[str, str] = {
 }
 
 
+PRICE_THEN_PAID = "Үнээ хадгалахад «Төлсөн» болно."
+
+
+def price_first_text(service_date: str | None) -> str:
+    """Plate screen: which service the asked price belongs to (a truck can have several debts)."""
+    return f"{service_date or NOT_GIVEN} өдрийн үйлчилгээний үнийг оруулна уу."
+
+
+def price_is_needed(status: int, detail: Any) -> bool:
+    """A new service is never «Төлсөн» without a price; ask for it first (Airtable task 3)."""
+    return status == 422 and isinstance(detail, dict) and detail.get("code") == "price_needed"
+
+
+def phone_is_needed(status: int, detail: Any) -> bool:
+    """Airtable task 3: the change would leave a debt without a phone; ask for one and send it again."""
+    return status == 422 and isinstance(detail, dict) and detail.get("code") == "phone_needed"
+
+
 def payment_error_text(status: int, detail: Any) -> str:
     """One friendly Mongolian sentence for an error of POST /services/{id}/payment or PUT .../price."""
     if status == 409 and isinstance(detail, dict) and detail.get("code") in PAYMENT_CONFLICTS:
         return PAYMENT_CONFLICTS[detail["code"]]
     if status == 404:
         return "Үйлчилгээ олдсонгүй. Хуудсаа шинэчилнэ үү."
+    if phone_is_needed(status, detail) or price_is_needed(status, detail):
+        return detail["message"]
     if status == 422:
         return "Үнийг бүхэл тоогоор оруулна уу (0 – 100 000 000₮)."
     return " ".join(error_messages(status, detail))
@@ -1255,7 +1365,8 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
     """Plate screen (9.16b): the truck's «Авлага» services, or None when it has none.
 
     Keys: text «Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй» (the OLDEST unpaid date), amount line
-    («80 000₮» / «Үнэ оруулаагүй»; several: «нийт 2 үйлчилгээ · 160 000₮»), service_ids (to pay them all).
+    («80 000₮» / «Үнэ оруулаагүй»; several: «нийт 2 үйлчилгээ · 160 000₮»), service_ids (to pay them all),
+    need_price [(id, date)]: new ones that need a price before «Төлсөн» (services before Airtable task 3 do not).
     """
     owed = [s for s in (card or {}).get("history") or [] if s.get("payment_status") == "unpaid"]
     if not owed:
@@ -1269,7 +1380,12 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
         amount = f"нийт {len(owed)} үйлчилгээ · {money_text(total)}"
         if no_price:
             amount += f" · {PRICE_NOT_GIVEN}: {no_price}"
-    return {"text": f"Өмнөх үйлчилгээ ({oldest.get('service_date') or NOT_GIVEN}) төлөгдөөгүй",
+    payers = sorted({s["payer_company"]["name"] for s in owed if s.get("payer_company")})
+    if payers:  # Airtable task 3: the driver may not know that the company owes it
+        amount += f" · Төлөгч: {', '.join(payers)}"
+    need_price = [(s["id"], s.get("service_date")) for s in sorted(owed, key=lambda s: s["id"])
+                  if s.get("price_mnt") is None and s.get("payer")]
+    return {"need_price": need_price, "text": f"Өмнөх үйлчилгээ ({oldest.get('service_date') or NOT_GIVEN}) төлөгдөөгүй",
             "amount": amount, "service_ids": [s["id"] for s in sorted(owed, key=lambda s: s["id"])]}
 
 
@@ -1302,6 +1418,10 @@ def receivable_rows(body: dict | None) -> list[dict[str, Any]]:
             "service": service_age_text(t.get("oldest_service_date")),  # 9.16c: the oldest «Авлага» service
             "phone": phone_text(t.get("driver_phone")),
             "tel": tel_url(t.get("driver_phone")),
+            # Airtable task 3: a company pays (some of) it -> its name, and the approver to call
+            "payer": ", ".join(t.get("payer_companies") or []),
+            "approver": t.get("approver_name") or "",
+            "approver_tel": tel_url(t.get("approver_phone")),
         })
     return rows
 
@@ -1313,4 +1433,5 @@ def saved_payment_text(service: dict | None) -> str:
         return ""
     price = service.get("price_mnt")
     head = PRICE_NOT_GIVEN if price is None else f"Үнэ: {money_text(price)}"
-    return f"{head} · {PAYMENT_LABELS[status]}"
+    who = payer_text(service) if status != "paid" else ""
+    return f"{head} · {PAYMENT_LABELS[status]}" + (f" · {who}" if who else "")

@@ -319,6 +319,13 @@ def receivables_list(owed: dict | None) -> None:
                                       f'<span class="since">{html.escape(r["service"])}</span></div>')
                     if r["tel"]:
                         common.html_block(f'<a class="call" href="{html.escape(r["tel"])}">Залгах</a>')
+                if r["payer"]:  # Airtable task 3: a company owes it -> its name + the approver to call
+                    with st.container(key=f"owedpayer_{r['vehicle_id']}", horizontal=True, vertical_alignment="center",
+                                      horizontal_alignment="distribute"):
+                        common.html_block(f'<span class="since">Төлөгч: {html.escape(r["payer"])} · баталсан: '
+                                          f'{html.escape(r["approver"])}</span>')
+                        if r["approver_tel"]:
+                            common.html_block(f'<a class="call" href="{html.escape(r["approver_tel"])}">Залгах</a>')
             if (owed.get("total_trucks") or 0) > len(rows):
                 common.html_block(f'<span class="muted">Эхний {len(rows)} машин ({owed["total_trucks"]}-аас).</span>')
 
@@ -434,7 +441,8 @@ def history_panel(vehicle_id: int, due_hours: int = 24) -> None:
         # under it (9.5a), «Тос» = grade · liters, «Жолооч» = name with the phone under it.
         head = "".join(f"<th>{c}</th>" for c in ("Огноо", "Гүйлт → дараагийн", "Тос", "Жолооч"))
         body = "".join(
-            f'<tr><td data-l="Огноо" class="n">{html.escape(day)}{common.payment_pill_html(service)}</td>'
+            f'<tr><td data-l="Огноо" class="n">{html.escape(day)}{common.payment_pill_html(service)}'
+            f'{common.company_payer_html(service)}</td>'
             f'<td data-l="Гүйлт → дараагийн" class="n">{html.escape(meter)}'
             f'{"" if target == logic.NOT_GIVEN else f"<div class=ph>→ {html.escape(target)}</div>"}</td>'
             f'<td data-l="Тос">{html.escape(oil)} · {html.escape(liters)}</td>'

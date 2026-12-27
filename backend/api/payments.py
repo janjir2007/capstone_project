@@ -262,6 +262,9 @@ class TruckReceivable:
     oldest_unpaid_since: datetime
     driver_phone: str | None  # newest «Авлага» service with a phone; on screen only, never in Excel
     service_ids: list[int]    # oldest first
+    payer_companies: list[str]   # Airtable task 3: companies that pay some of it, by name
+    approver_name: str | None    # of the newest company-paid one
+    approver_phone: str | None
 
 
 @dataclass(frozen=True)
@@ -284,7 +287,8 @@ def receivables(session: Session, now: datetime, due_hours: int) -> Receivables:
         select(ServiceRecord)
         .where(ServiceRecord.payment_tracked, ServiceRecord.paid_at.is_(None),
                or_(ServiceRecord.price_mnt.is_(None), ServiceRecord.price_mnt != 0))
-        .options(selectinload(ServiceRecord.vehicle).selectinload(Vehicle.company))
+        .options(selectinload(ServiceRecord.vehicle).selectinload(Vehicle.company),
+                 selectinload(ServiceRecord.payer_company))
         .order_by(ServiceRecord.created_at, ServiceRecord.id)
     ).all()
     per_truck: dict[int, list[tuple[ServiceRecord, ManualPayment]]] = defaultdict(list)
@@ -296,6 +300,7 @@ def receivables(session: Session, now: datetime, due_hours: int) -> Receivables:
     for vehicle_id, rows in per_truck.items():
         vehicle = rows[0][0].vehicle
         phones = [r.driver_phone for r, _ in reversed(rows) if r.driver_phone]
+        by_company = [r for r, _ in rows if r.payer_company is not None]
         trucks.append(TruckReceivable(
             vehicle_id=vehicle_id, identifier=vehicle.identifier, company_name=vehicle.company.name,
             services=len(rows), amount_mnt=sum(r.price_mnt or 0 for r, _ in rows),
@@ -304,6 +309,9 @@ def receivables(session: Session, now: datetime, due_hours: int) -> Receivables:
             oldest_unpaid_since=min(p.unpaid_since for _, p in rows if p.unpaid_since is not None),
             driver_phone=phones[0] if phones else None,
             service_ids=[r.id for r, _ in rows],
+            payer_companies=sorted({r.payer_company.name for r in by_company}),
+            approver_name=by_company[-1].approved_by_name if by_company else None,
+            approver_phone=by_company[-1].approved_by_phone if by_company else None,
         ))
     trucks.sort(key=lambda t: (-t.amount_mnt, t.oldest_unpaid_since, t.vehicle_id))
     return Receivables(total_mnt=sum(t.amount_mnt for t in trucks), count=sum(t.services for t in trucks),

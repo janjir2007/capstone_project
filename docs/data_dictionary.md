@@ -1,6 +1,6 @@
 # Data Dictionary — Oil Change Predictor
 
-- **Version:** 0.8 (Task 9.16b-2) · **Owner:** Data Engineer · **Date:** 2026-11-11
+- **Version:** 0.10 (Airtable task 3) · **Owner:** Data Engineer · **Date:** 2026-12-27
 - **Schema file:** [`backend/database/schema.sql`](../backend/database/schema.sql) (PostgreSQL 16)
   + migrations in [`backend/database/migrations/`](../backend/database/migrations/) (§8)
 - **This file is a contract.** Backend (SQLAlchemy models), ML (features) and
@@ -96,6 +96,8 @@ erDiagram
 |---|---|---|---|---|---|
 | `id` | BIGINT identity | no | — | primary key, auto | system |
 | `name` | TEXT | no | — | unique, not blank. A private owner is stored as a company named after the owner, e.g. `Бат-Оргил (хувь хүн)` | app / real / synthetic |
+| `has_contract` | BOOLEAN | no | | default false. true = may be chosen as the payer. *Migration 015* | `backend.tools.company_contract` |
+| `contract_end` | DATE | yes | | last day of the contract, included; NULL = no end date. After it: no new debt, old debts stay. *Migration 015* | same command |
 | `created_at` | TIMESTAMPTZ | no | Asia/Ulaanbaatar | default `now()` | system |
 
 ### 2.2 `vehicles` — one truck
@@ -137,6 +139,10 @@ erDiagram
 | `paid_at` | TIMESTAMPTZ | yes | | When «Төлсөн» was pressed; «Буцаах» clears it. *Migration 013* | API |
 | `marked_unpaid_at` | TIMESTAMPTZ | yes | | When «Авлага» was pressed. *Migration 013* | API |
 | `payment_tracked` | BOOLEAN | no | | false = saved before migration 013 (no payment status); default true for every new row. The status (paid / unpaid / pending) is NOT stored: the API computes it when read (`backend/api/payments.py`, `PAYMENT_DUE_HOURS`). *Migration 013* | DB default |
+| `payer` | TEXT | yes | | `driver` / `company`; default `driver`. **NULL = saved before migration 015**: no debt rule applies. *Migration 015* | app |
+| `payer_company_id` | BIGINT | yes | | FK → `companies.id`; only and always with `payer` = `company`. *Migration 015* | app |
+| `approved_by_name`, `approved_by_position` | TEXT | yes | | who approved it at the paying company; not blank; only and always with `company`. **Personal data**. *Migration 015* | app |
+| `approved_by_phone` | TEXT | yes | 8 digits | as above. **Personal data**. *Migration 015* | app |
 
 Driver + phone are stored here, not on the vehicle, because drivers change between trips (D-004).
 
@@ -246,6 +252,17 @@ reminder**: kept apart from `reminders_sent` and from the «Сануулга и�
 | `check_on` | DATE | no | 2026-10-24 | latest service + `KM_CHECK_DAYS` (34) | API |
 | `sent_at` | TIMESTAMPTZ | no | now() | when it was marked sent | DB |
 
+### 2.9 `payer_changes` — corrections of a wrong payer (migration 015, Airtable task 3)
+
+One row per `backend.tools.fix_payer … --yes`. **Personal data** (phones and names inside). Stays after an undo.
+
+| Column | Type | Null | Rule |
+|---|---|---|---|
+| `id` | BIGINT identity | no | primary key |
+| `service_id` | BIGINT | no | FK → `service_records.id`, deleted with the service |
+| `before`, `after` | JSONB | no | `payer`, `payer_company_id`, `approved_by_*`, `driver_phone` |
+| `changed_at` | TIMESTAMPTZ | no | default `now()` |
+
 ## 3. Computed objects (not stored)
 
 ### `v_vehicle_service_summary` (view)
@@ -298,6 +315,8 @@ Segment rules (checked top to bottom, first match wins):
 | Fleet number unique per company | `vehicles_fleet_no_per_company_uq` | UniqueViolation |
 | km or engine hours present | `service_records_has_meter` | CheckViolation |
 | broken odometer has no km · replaced one has a km (014) | `service_records_broken_has_no_km`, `service_records_replaced_has_km` | CheckViolation |
+| a debt has a driver phone (015; not for `payer` NULL) | `service_records_debt_has_phone` | CheckViolation |
+| paying company = company + all three approver fields; otherwise none of them (015) | `service_records_company_payer` | CheckViolation |
 | Phone = 8 digits | column CHECKs | CheckViolation |
 | Route in the 5 values | column CHECK | CheckViolation |
 | Destination exists | `service_records.destination_id` FK | ForeignKeyViolation |
@@ -348,6 +367,7 @@ databases use synthetic rows only.
 | 0.7 | 2026-11-04 | Task 9.14a, migration 010: `service_records.interval_km` + `target_km` (stored, was computed when shown); new tables `odometer_readings` (§2.7) and `km_checks` (§2.8); `reminders_sent.send_on` follows the km/day reminder day |
 | 0.8 | 2026-11-11 | Task 9.16b-2, migration 013: `service_records.price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked` (manual payment; status computed by the API) |
 | 0.9 | 2026-12-27 | Airtable task 2, migration 014: `service_records.odometer_broken`, `odometer_replaced`; `service_records_has_meter` also accepts a broken odometer |
+| 0.10 | 2026-12-27 | Airtable task 3, migration 015: `companies.has_contract`, `contract_end`; `service_records.payer`, `payer_company_id`, `approved_by_*` + two rules; table `payer_changes` |
 
 ## 8. Migrations
 
@@ -374,6 +394,7 @@ A second run changes nothing. `--dry-run` lists what would run. A database migra
 | 010 | `010_km_readings.up.sql` / `.down.sql` | Task 9.14a: `service_records.interval_km` + `target_km` (CHECK both or none, target = odometer + interval; backfill 15000 for every service with an odometer); new tables `odometer_readings` (backfill: one `service` reading per service, flagged by the same rules as `backend/api/pace.py` against the service before it) and `km_checks`. Down drops both tables and both columns. Tested by `tests/test_migration_010.py` (up → down → up, backfill = Python rule, constraints) |
 | 013 | `013_service_payment.up.sql` / `.down.sql` | Task 9.16b: `service_records.price_mnt` (CHECK ≥ 0), `paid_at`, `marked_unpaid_at`, `payment_tracked` (existing rows false, new rows true) + partial index `service_records_not_paid_idx`. Down drops them (prices and clicks lost). Tested by `tests/test_migration_013.py` (up → down → up, old rows untracked, CHECK) |
 | 014 | `014_odometer_flags.up.sql` / `.down.sql` | Airtable task 2: `odometer_broken`, `odometer_replaced` + their rules. Down keeps every service and remembers the ticks in `odometer_flags_undo`; up again restores them |
+| 015 | `015_debt_rules.up.sql` / `.down.sql` | Airtable task 3: contracts, payer, approver, `payer_changes` + two rules. Existing services keep `payer` NULL. Down keeps every service and remembers payers and contracts in `debt_rules_undo`, `company_contracts_undo`; up again restores them |
 
 - **New dev DB** (`docker compose down -v && docker compose up -d db`): docker-compose runs
   only `schema.sql` (same as production, task 7.2); then

@@ -20,6 +20,8 @@ import pytest
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+from backend.common.input_checks import (APPROVER_NEEDED, NO_CONTRACT, PAID_NEEDS_PRICE, PHONE_NEEDED, PHONE_WRONG,
+                                        PRICE_NEEDED)
 from frontend import api_client, common, logic  # noqa: E402
 
 APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
@@ -63,6 +65,8 @@ class FakeApi:
         self.prices: list[tuple[int, int | None]] = []  # (service_id, price) of every PUT /services/{id}/price
         self.receivables_status = 200               # != 200 -> GET /payments/receivables fails
         self.periods: list[str] = []                # period of every GET /stats/period (9.12)
+        # Airtable task 3: GET /companies/with-contract ([] = no company can pay; None -> 503)
+        self.contracts: list[dict] | None = []
         # 9.14a-3: pace per vehicle (None = the API's "no usable pace"), readings, km checks
         self.paces: dict[int, dict] = {}
         self.readings: list[dict] = []
@@ -108,6 +112,8 @@ class FakeApi:
             "oil_changer": body.get("oil_changer"),
             "photo_ref": None,
             "created_at": f"{TODAY}T10:00:00+08:00",
+            "payer": body.get("payer"), "payer_company": body.get("payer_company"),  # None = before task 3
+            **{k: body.get(k) for k in ("approved_by_name", "approved_by_position", "approved_by_phone")},
         }
         self.services.append(service)
         return service
@@ -164,6 +170,9 @@ class FakeApi:
             if self.login_required and request.headers.get("cookie") != f"ocp_session={GOOD_TOKEN}":
                 return httpx.Response(302, headers={"location": "/auth/login"})
             return httpx.Response(200, json={"login_required": self.login_required})
+        if path == "/companies/with-contract":
+            return (httpx.Response(200, json=self.contracts) if self.contracts is not None
+                    else httpx.Response(503, json={"detail": "service unavailable"}))
         if path == "/destinations":
             return httpx.Response(200, json=self.destinations)
         if path.startswith("/vehicles/") and "/readings" in path and request.method == "POST":  # 9.14a
@@ -264,9 +273,9 @@ class FakeApi:
         if path == "/payments/receivables":
             return self._receivables(int(request.url.params.get("limit", 200)))
         if path.startswith("/services/") and path.endswith("/payment") and request.method == "POST":
-            return self._payment(int(path.split("/")[2]), json.loads(request.content).get("action"))
+            return self._payment(int(path.split("/")[2]), **json.loads(request.content))
         if path.startswith("/services/") and path.endswith("/price") and request.method == "PUT":
-            return self._price(int(path.split("/")[2]), json.loads(request.content).get("price_mnt"))
+            return self._price(int(path.split("/")[2]), **json.loads(request.content))
         if path == "/plates/recognize" and request.method == "POST":
             self.uploads.append(request.read())
             status, body = self.recognize
@@ -338,10 +347,13 @@ class FakeApi:
                 "code": "duplicate_service", "message": "already has a service on this date",
                 "existing_service_id": existing["id"],
             }})
-        service = self._add_service(vehicle["id"], body)
+        by_company = next((c for c in self.contracts or [] if c["id"] == body.get("payer_company_id")), None)
+        if body.get("payer") == "company" and by_company is None:
+            return httpx.Response(422, json={"detail": NO_CONTRACT})
+        service = self._add_service(vehicle["id"], {"payer": "driver", **body, "payer_company": by_company})
         price = body.get("price_mnt")  # 9.16b: a new service is tracked
         service.update(price_mnt=price, paid_at=None, marked_unpaid_at=None, unpaid_since=None,
-                       amount_due=None, payment_status="paid" if price == 0 else "pending")
+                       amount_due=None, payment_status="paid" if price == 0 or body.get("paid") else "pending")
         return httpx.Response(201, json={
             "service": service, "vehicle_id": vehicle["id"],
             "vehicle_created": created, "company_created": created,
@@ -359,13 +371,32 @@ def _service_or_error(fake: "FakeApi", sid: int, action: str | None = None) -> t
     return service, None
 
 
-def _fake_payment(self: "FakeApi", sid: int, action: str) -> httpx.Response:
+def _no_phone(service: dict, debt: bool, driver_phone: str | None) -> httpx.Response | None:
+    """422 phone_needed like the API (Airtable task 3); a phone sent along is kept."""
+    service["driver_phone"] = service.get("driver_phone") or driver_phone
+    if debt and service.get("payer") and not service["driver_phone"]:
+        return httpx.Response(422, json={"detail": {"code": "phone_needed", "message": PHONE_NEEDED}})
+    return None
+
+
+def _no_price(service: dict, paid: bool, price: int | None, message: str) -> httpx.Response | None:
+    """422 price_needed like the API: a new service is never paid without a price."""
+    if paid and price is None and service.get("payer"):
+        return httpx.Response(422, json={"detail": {"code": "price_needed", "message": message}})
+    return None
+
+
+def _fake_payment(self: "FakeApi", sid: int, action: str, driver_phone: str | None = None) -> httpx.Response:
     """POST /services/{id}/payment (simplified rule: undo -> pending)."""
     if action not in ("paid", "unpaid", "undo_paid"):
         return httpx.Response(422, json={"detail": [{"msg": "Input should be 'paid', 'unpaid' or 'undo_paid'"}]})
     service, error = _service_or_error(self, sid, action)
     if error is not None:
         return error
+    if refused := _no_phone(service, action != "paid", driver_phone):
+        return refused
+    if refused := _no_price(service, action == "paid", service.get("price_mnt"), PRICE_NEEDED):
+        return refused
     self.payments.append((sid, action))
     if action == "paid":
         service.update(payment_status="paid", paid_at=service.get("paid_at") or f"{TODAY}T15:20:00+08:00",
@@ -378,10 +409,16 @@ def _fake_payment(self: "FakeApi", sid: int, action: str) -> httpx.Response:
     return httpx.Response(200, json=service)
 
 
-def _fake_price(self: "FakeApi", sid: int, price: int | None) -> httpx.Response:
+def _fake_price(self: "FakeApi", sid: int, price_mnt: int | None, driver_phone: str | None = None) -> httpx.Response:
+    price = price_mnt
     service, error = _service_or_error(self, sid)
     if error is not None:
         return error
+    if refused := _no_phone(service, price != 0 and service["payment_status"] != "paid" or (
+            service.get("price_mnt") == 0 and price != 0 and not service.get("paid_at")), driver_phone):
+        return refused
+    if refused := _no_price(service, bool(service.get("paid_at")), price, PAID_NEEDS_PRICE):
+        return refused
     self.prices.append((sid, price))
     service["price_mnt"] = price
     if price == 0:
@@ -404,7 +441,10 @@ def _fake_receivables(self: "FakeApi", limit: int) -> httpx.Response:
                            "services_no_price": sum(1 for s in owed if s.get("price_mnt") is None),
                            "oldest_service_date": min(s["service_date"] for s in owed),
                            "oldest_unpaid_since": min(s.get("unpaid_since") or f"{TODAY}T10:00:00+08:00" for s in owed),
-                           "driver_phone": owed[-1].get("driver_phone"), "service_ids": [s["id"] for s in owed]})
+                           "driver_phone": owed[-1].get("driver_phone"), "service_ids": [s["id"] for s in owed],
+                           "payer_companies": sorted({s["payer_company"]["name"] for s in owed if s.get("payer_company")}),
+                           "approver_name": owed[-1].get("approved_by_name"),
+                           "approver_phone": owed[-1].get("approved_by_phone")})
     trucks.sort(key=lambda t: -t["amount_mnt"])
     return httpx.Response(200, json={
         "due_hours": 24, "total_mnt": sum(t["amount_mnt"] for t in trucks),
@@ -486,9 +526,15 @@ def type_plate(at: AppTest, plate: str, kind: str = "plate") -> AppTest:
     return click(at, "Үйлчилгээ бүртгэх")
 
 
-def to_form(at: AppTest, plate: str, kind: str = "plate") -> AppTest:
+def to_form(at: AppTest, plate: str, kind: str = "plate", paid: str | None = "unpaid") -> AppTest:
+    """The open form, with «Төлөөгүй» chosen (Airtable task 3: one of the two must be); paid=None = as it opens."""
     at = type_plate(at, plate, kind)
-    return click(at, "Зөв, үргэлжлүүлэх") if step(at) == "confirm" else at
+    at = click(at, "Зөв, үргэлжлүүлэх") if step(at) == "confirm" else at
+    return choose_paid(at, paid) if paid else at
+
+
+def choose_paid(at: AppTest, paid: str) -> AppTest:
+    return at.segmented_control(key="f_paid").set_value(paid).run()
 
 
 def fill_new_vehicle(at: AppTest, company: str | None = None) -> AppTest:
@@ -638,7 +684,7 @@ def test_new_vehicle_full_flow(fake_api) -> None:
     assert texts(at.title) == ["Үйлчилгээ бүртгэх"]
     assert '<div class="vh-id">0001ТЕС</div>' in html_blocks(at)
     assert "Шинэ машин" in html_blocks(at)
-    at = click(fill_new_vehicle(at), "Хадгалах")
+    at = click(choose_paid(fill_new_vehicle(at), "unpaid"), "Хадгалах")
     assert not at.exception, at.exception
     body, force = fake_api.posts[-1]
     assert force is False
@@ -715,6 +761,7 @@ def test_other_oil_grade_and_other_model_saved_as_typed(fake_api) -> None:
     at.selectbox(key="f_model_choice").set_value("Бусад").run()
     at.text_input(key="f_oil_other").set_value("5W-30")
     at.text_input(key="f_model_other").set_value("Sitrak C7H").run()
+    at.text_input(key="f_driver_phone").set_value("99110099").run()
     at = click(at, "Хадгалах")
     body, _ = fake_api.posts[-1]
     assert (body["oil_grade"], body["vehicle_model"]) == ("5W-30", "Sitrak C7H")
@@ -722,7 +769,8 @@ def test_other_oil_grade_and_other_model_saved_as_typed(fake_api) -> None:
 
 def test_existing_fleet_truck_sends_its_company(fake_api) -> None:
     """Company is hidden for existing trucks, but a fleet number still needs it (D-042)."""
-    fake_api.add_vehicle("HT-12", "Уурхай А ХХК", "fleet_no", oil_grade="15W-40", liters=40.0, engine_hours=1000.0)
+    fake_api.add_vehicle("HT-12", "Уурхай А ХХК", "fleet_no", oil_grade="15W-40", liters=40.0, engine_hours=1000.0,
+                         driver_phone="99110002")
     at = to_form(run_app(RECORD), "HT-12", kind="fleet_no")
     at.number_input(key="f_engine_hours").set_value(1100.0).run()
     at = click(at, "Хадгалах")
@@ -843,7 +891,7 @@ def test_lower_km_and_low_price_both_asked_then_one_post(fake_api) -> None:
 def test_no_odometer_warning_for_new_or_mine_truck(fake_api) -> None:
     """Nothing to compare: a new truck, or a mine truck with engine hours only."""
     fake_api.add_vehicle("HT-12", "Уурхай А ХХК", "fleet_no", service_date="2026-09-01", oil_grade="15W-40",
-                         liters=40.0, engine_hours=1000.0)
+                         liters=40.0, engine_hours=1000.0, driver_phone="99110002")
     at = to_form(run_app(RECORD), "HT-12", kind="fleet_no")
     at.number_input(key="f_engine_hours").set_value(1100.0)
     at.number_input(key="f_odometer_km").set_value(5).run()
@@ -856,7 +904,8 @@ SECOND_SERVICE = "Тийм, хоёр дахь үйлчилгээ"
 
 def test_duplicate_then_force_save(fake_api) -> None:
     vehicle = seed_existing(fake_api)
-    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000,
+                                           "driver_phone": "99110002"})
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(210050).run()
     at = click(at, "Хадгалах")
@@ -872,7 +921,8 @@ def test_duplicate_then_force_save(fake_api) -> None:
 def test_form_edited_while_second_service_is_asked(fake_api) -> None:
     """What is saved is the form as it is now, checked again (not the values from before the question)."""
     vehicle = seed_existing(fake_api)
-    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000,
+                                           "driver_phone": "99110002"})
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(210050).run()
     at = click(at, "Хадгалах")
@@ -889,7 +939,8 @@ def test_form_edited_while_second_service_is_asked(fake_api) -> None:
 
 def test_duplicate_cancel(fake_api) -> None:
     vehicle = seed_existing(fake_api)
-    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000,
+                                           "driver_phone": "99110002"})
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(210050).run()
     at = click(click(at, "Хадгалах"), "Болих")
@@ -949,7 +1000,7 @@ def test_photo_recognized_existing_truck(fake_api, phone) -> None:
     assert at.expander[0].label == "Тос, жолооч өөрчлөх"
     assert not at.pills                                            # 9.5a: no destination question
     at.number_input(key="f_odometer_km").set_value(215000)
-    at = click(at, "Хадгалах")
+    at = click(choose_paid(at, "unpaid"), "Хадгалах")
     assert step(at) == "success" and "destination_id" not in fake_api.posts[-1][0]
     assert "company_name" not in fake_api.posts[-1][0]             # existing plate: no company (T8)
 
@@ -1804,7 +1855,8 @@ def test_low_price_can_be_corrected(fake_api) -> None:
 def test_price_converted_once_through_the_other_questions(fake_api) -> None:
     """1224 with a lower km and a second service today: three sends of the form, still 1 224 000."""
     vehicle = seed_existing(fake_api)
-    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000})
+    fake_api._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": 210000,
+                                           "driver_phone": "99110002"})
     at = to_form(run_app(RECORD), "0002 ТЕС")
     at.number_input(key="f_odometer_km").set_value(5000).run()
     at.text_input(key="f_price_mnt").set_value("1224").run()
@@ -1830,7 +1882,7 @@ def test_odd_plate_is_warned_about_not_blocked(fake_api) -> None:
     assert SHAPE_NOTE in html_blocks(at)                                # on the plate screen
     at = click(at, "Үйлчилгээ бүртгэх")
     assert SHAPE_NOTE in html_blocks(at) and '<div class="vh-id">НАА</div>' in html_blocks(at)
-    at = click(fill_new_vehicle(at), "Хадгалах")
+    at = click(choose_paid(fill_new_vehicle(at), "unpaid"), "Хадгалах")
     assert step(at) == "success" and fake_api.posts[-1][0]["identifier"] == "НАА"
 
 
@@ -2584,7 +2636,7 @@ def seed_broken(fake: FakeApi, *kms: int | None) -> dict:
     """0002 ТЕС (200 000 km on 09-01), then one service per value, a month apart (None = broken odometer)."""
     vehicle = seed_existing(fake)
     for month, km in enumerate(kms, start=10):
-        fake._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": km,
+        fake._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "driver_phone": "99110002", "odometer_km": km,
                                           "odometer_broken": km is None, "service_date": f"2026-{month}-01"})
     return vehicle
 
@@ -2711,3 +2763,344 @@ def test_fast_km_answer_counts_for_that_km_only_then_price_asked(fake_api) -> No
     assert any("Км зөв үү?" in t for t in texts(at.warning)) and fake_api.posts == []
     at = click(at, "Тийм, 2 900 010 км")
     assert len(fake_api.posts) == 1 and fake_api.posts[0][0]["price_mnt"] == 85_000
+
+
+# --- Airtable task 3: who pays ----------------------------------------------------------------
+
+CONTRACT = {"id": 901, "name": "Тест Гэрээт ХХК"}
+
+
+def known_truck_form(fake: FakeApi, price: str | None = "150000", paid: str | None = None) -> AppTest:
+    """The form of a known truck (last phone 99110002) with a km and a price that raise no question."""
+    seed_existing(fake)
+    at = to_form(run_app(RECORD), "0002 ТЕС", paid=None)
+    at.number_input(key="f_odometer_km").set_value(215000)
+    if price is not None:
+        at.text_input(key="f_price_mnt").set_value(price)
+    at.run()
+    return choose_paid(at, paid) if paid else at
+
+
+def keys(elements) -> set[str]:
+    return {e.key for e in elements}
+
+
+def fill_company(at: AppTest) -> AppTest:
+    at.segmented_control(key="f_payer").set_value("company").run()
+    at.selectbox(key="f_payer_company_id").set_value(901)
+    at.text_input(key="f_approved_by_name").set_value("Туршилт Б.")
+    at.text_input(key="f_approved_by_position").set_value("Менежер")
+    at.text_input(key="f_approved_by_phone").set_value("9911 0003")
+    return at.run()
+
+
+def test_browser_is_told_that_the_driver_pays(fake_api) -> None:
+    """A value set in an earlier run than the first draw never reaches the browser: nothing looked chosen
+    and the next click answered «Хэн төлөхийг сонгоно уу.» (found in a real browser)."""
+    at = known_truck_form(fake_api, paid="unpaid")
+    sent = at.segmented_control(key="f_payer").proto
+    assert sent.set_value and list(sent.raw_values) == ["Жолооч"]
+
+
+def test_a_redraw_never_clears_a_choice_in_the_browser(fake_api) -> None:
+    """Writing None on every redraw reached the browser after a quick tap and cleared it (found in a real browser)."""
+    fake_api.contracts = [CONTRACT]
+    at = known_truck_form(fake_api).run()
+    assert not at.segmented_control(key="f_paid").proto.set_value
+    at = choose_paid(at, "unpaid")
+    at.segmented_control(key="f_payer").set_value("company").run()
+    at.run()
+    assert not at.selectbox(key="f_payer_company_id").proto.set_value
+    at.segmented_control(key="f_payer").set_value(None).run()
+    at.run()
+    assert not at.segmented_control(key="f_payer").proto.set_value
+
+
+def test_payment_must_be_chosen(fake_api) -> None:
+    at = known_truck_form(fake_api)
+    choice = at.segmented_control(key="f_paid")
+    assert choice.value is None and choice.options == ["Төлсөн", "Төлөөгүй"]
+    assert logic.PARTLY_PAID in html_blocks(at)
+    at = click(at, "Хадгалах")
+    assert logic.CHOOSE_PAID in texts(at.error) and fake_api.posts == []
+
+
+def test_unpaid_needs_a_phone_and_keeps_the_form(fake_api) -> None:
+    at = known_truck_form(fake_api, paid="unpaid")
+    assert at.text_input(key="f_driver_phone").value == "99110002" and "өмнөх үйлчилгээнээс бөглөгдсөн" in html_blocks(at)
+    at.text_input(key="f_driver_phone").set_value("").run()
+    at = click(at, "Хадгалах")
+    assert PHONE_NEEDED in texts(at.error) and fake_api.posts == []
+    at.text_input(key="f_driver_phone").set_value("99999999").run()
+    assert PHONE_WRONG in html_blocks(at)
+    at = click(at, "Хадгалах")
+    assert texts(at.error) == [PHONE_WRONG] and fake_api.posts == []
+    at.text_input(key="f_driver_phone").set_value("9911 0001")  # typed and saved in one go
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert step(at) == "success" and (body["driver_phone"], body["price_mnt"]) == ("9911 0001", 150000)
+    assert "paid" not in body and "payer" not in body
+    assert "Төлөгч: Жолооч" in html_blocks(at)
+
+
+def test_every_new_text_field_is_sent_while_typing(fake_api) -> None:
+    fake_api.contracts = [CONTRACT]
+    at = fill_company(known_truck_form(fake_api, paid="unpaid"))
+    for key in ("f_driver_phone", "f_approved_by_name", "f_approved_by_position", "f_approved_by_phone"):
+        assert at.text_input(key=key).proto.live_debounce_ms == 100, key
+
+
+def test_paid_needs_no_phone(fake_api) -> None:
+    at = known_truck_form(fake_api, paid="paid")
+    assert not {"f_payer"} & keys(at.segmented_control)
+    at.text_input(key="f_driver_phone").set_value("").run()
+    assert "Төлсөн · 150 000₮" in html_blocks(at)
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert body["paid"] is True and "driver_phone" not in body
+    assert "Үнэ: 150 000₮ · Төлсөн" in html_blocks(at) and "Төлөгч" not in html_blocks(at)
+
+
+def test_free_job_is_not_asked(fake_api) -> None:
+    at = known_truck_form(fake_api, price="0")
+    assert "f_paid" not in keys(at.segmented_control) and "Үнэгүй · 0₮" in html_blocks(at)
+    at.text_input(key="f_driver_phone").set_value("").run()
+    at = click(at, "Хадгалах")
+    assert step(at) == "success" and "paid" not in fake_api.posts[-1][0]
+
+
+def test_no_price_offers_only_unpaid(fake_api) -> None:
+    at = known_truck_form(fake_api, price=None)
+    assert at.segmented_control(key="f_paid").options == ["Төлөөгүй"] and logic.NO_PRICE_NO_PAID in html_blocks(at)
+    # «Төлсөн» chosen first, then the price is removed: the answer goes too
+    at.text_input(key="f_price_mnt").set_value("150000").run()
+    at = choose_paid(at, "paid")
+    at.text_input(key="f_price_mnt").set_value("").run()
+    assert not at.exception and at.segmented_control(key="f_paid").value is None
+    at = click(at, "Хадгалах")
+    assert logic.CHOOSE_PAID in texts(at.error) and fake_api.posts == []
+
+
+def test_company_only_with_a_contract(fake_api) -> None:
+    at = known_truck_form(fake_api, paid="unpaid")
+    assert at.segmented_control(key="f_payer").options == ["Жолооч"]
+
+
+def test_company_pays(fake_api) -> None:
+    fake_api.contracts = [CONTRACT]
+    at = known_truck_form(fake_api, paid="unpaid")
+    payer = at.segmented_control(key="f_payer")
+    assert (payer.value, payer.options) == ("driver", ["Жолооч", "Компани"])
+    assert "Жолооч төлнө · 9911 0002 · 150 000₮" in html_blocks(at) and logic.PAYER_IS_FINAL in html_blocks(at)
+    payer.set_value("company").run()
+    assert at.selectbox(key="f_payer_company_id").options == ["Тест Гэрээт ХХК"]
+    at = click(at, "Хадгалах")
+    assert {logic.CHOOSE_PAID} & set(texts(at.error)) == set() and APPROVER_NEEDED in texts(at.error)
+    at = fill_company(at)
+    assert "Тест Гэрээт ХХК төлнө · 150 000₮ · баталсан: Туршилт Б." in html_blocks(at)
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert {k: body[k] for k in ("payer", "payer_company_id", "approved_by_name", "approved_by_position",
+                                 "approved_by_phone", "driver_phone")} == {
+        "payer": "company", "payer_company_id": 901, "approved_by_name": "Туршилт Б.",
+        "approved_by_position": "Менежер", "approved_by_phone": "9911 0003", "driver_phone": "99110002"}
+    assert "Төлөгч: Компани · Тест Гэрээт ХХК" in html_blocks(at)
+
+
+@pytest.mark.parametrize("back_to", ["driver", "paid"])
+def test_company_fields_not_sent_after_changing_back(fake_api, back_to: str) -> None:
+    fake_api.contracts = [CONTRACT]
+    at = fill_company(known_truck_form(fake_api, paid="unpaid"))
+    at = choose_paid(at, "paid") if back_to == "paid" else at.segmented_control(key="f_payer").set_value("driver").run()
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert step(at) == "success" and not {k for k in body if k.startswith(("payer", "approved"))}
+
+
+def test_contract_ends_while_the_form_is_open(fake_api) -> None:
+    """The API refuses; the driver is never made the payer silently, and the typed values stay."""
+    fake_api.contracts = [CONTRACT]
+    at = fill_company(known_truck_form(fake_api, paid="unpaid"))
+    fake_api.contracts = []
+    at = click(at, "Хадгалах")
+    assert NO_CONTRACT in texts(at.error) and step(at) == "form" and not at.exception
+    assert at.segmented_control(key="f_payer").value is None
+    at = click(at, "Хадгалах")
+    assert logic.CHOOSE_PAYER in texts(at.error)
+    assert at.number_input(key="f_odometer_km").value == 215000 and len(fake_api.services) == 1
+
+
+def test_company_list_not_loaded(fake_api) -> None:
+    fake_api.contracts = None
+    at = known_truck_form(fake_api, paid="unpaid")
+    assert logic.COMPANIES_NOT_LOADED in html_blocks(at)
+    assert step(click(at, "Хадгалах")) == "success"  # the driver can still pay
+
+
+def test_payment_answers_survive_the_other_questions(fake_api) -> None:
+    fake_api.contracts = [CONTRACT]
+    at = fill_company(known_truck_form(fake_api, price="85000", paid="unpaid"))
+    at.number_input(key="f_odometer_km").set_value(5000).run()
+    at = click(click(click(at, "Хадгалах"), "Тоолуур солисон"), "Тийм, 85 000₮")
+    assert step(at) == "success" and fake_api.posts[-1][0]["payer_company_id"] == 901
+
+
+def test_choice_not_carried_to_the_next_truck(fake_api) -> None:
+    fake_api.contracts = [CONTRACT]
+    at = click(fill_company(known_truck_form(fake_api, paid="unpaid")), "Хадгалах")
+    at = to_form(click(on(at, RECORD), "Дараагийн машин"), "1234 УБА", paid=None)
+    assert at.segmented_control(key="f_paid").value is None
+    at = choose_paid(at, "unpaid")
+    assert at.segmented_control(key="f_payer").value == "driver"
+
+
+def test_photo_layout_shows_the_phone_when_unpaid(fake_api, phone) -> None:
+    """«Машин танигдлаа»: the phone leaves the closed «Тос, жолооч өөрчлөх» part."""
+    seed_existing(fake_api)
+    fake_api.recognize = (200, RECOGNIZED)
+    at = click(phone(run_app(RECORD), tiny_jpeg()), "Үйлчилгээ бүртгэх")
+    assert "f_driver_phone" in keys(at.expander[0].text_input)
+    at = choose_paid(at, "unpaid")
+    assert "f_driver_phone" not in keys(at.expander[0].text_input)
+    assert at.text_input(key="f_driver_phone").value == "99110002"
+
+
+def paid_without_phone(fake: FakeApi, **extra: Any) -> dict:
+    """A truck whose latest service is new, paid, and has no phone."""
+    vehicle = fake.add_vehicle("0002 ТЕС", "Тест", service_date="2026-10-01", odometer_km=200000, oil_grade="10W-40",
+                               liters=32.0, payer="driver")
+    fake.services[-1].update({"price_mnt": 80000, "payment_status": "paid", "paid_at": f"{TODAY}T15:20:00+08:00",
+                              "unpaid_since": None, "amount_due": None, **extra})
+    return vehicle
+
+
+def undo_button(at: AppTest) -> AppTest:
+    """The payment block's «Буцаах» (the header has a button with the same words)."""
+    return on(at, CARD).button(key="pay_undo_paid_card").click().run()
+
+
+def test_undo_paid_asks_for_the_phone(fake_api) -> None:
+    paid_without_phone(fake_api)
+    at = undo_button(open_card())
+    at = click(on(at, CARD), "Тийм, буцаах")
+    assert PHONE_NEEDED in texts(at.error) and fake_api.payments == []
+    at.text_input(key="pay_phone_card").set_value("99999999")
+    at = click(on(at, CARD), "Хадгалах")
+    assert PHONE_WRONG in texts(at.error) and fake_api.payments == []
+    at.text_input(key="pay_phone_card").set_value("9911 0001")
+    at = click(on(at, CARD), "Хадгалах")
+    assert fake_api.payments == [(1, "undo_paid")] and fake_api.services[0]["driver_phone"] == "99110001"
+    assert "pay_phone_card" not in keys(at.text_input)
+
+
+def test_price_of_a_free_job_asks_for_the_phone(fake_api) -> None:
+    paid_without_phone(fake_api, price_mnt=0, paid_at=None)
+    at = open_card()
+    at = click(on(at, CARD), "Үнэ засах")
+    at.text_input(key="pay_price_card").set_value("555").run()
+    at = click(on(at, CARD), "Хадгалах")
+    assert PHONE_NEEDED in texts(at.error) and fake_api.prices == []
+    at.text_input(key="pay_phone_card").set_value("99110001")
+    at = click(on(at, CARD), "Хадгалах")
+    assert fake_api.prices == [(1, 555_000)]  # converted once
+
+
+def test_card_and_dashboard_show_the_company(fake_api) -> None:
+    paid_without_phone(
+        fake_api, payment_status="unpaid", paid_at=None, amount_due=80000, driver_phone="99110001", payer="company",
+        payer_company=CONTRACT, approved_by_name="Туршилт Б.", approved_by_position="Менежер", approved_by_phone="99110003")
+    who = "Төлөгч: Компани · Тест Гэрээт ХХК · баталсан: Туршилт Б. (Менежер) 9911 0003"
+    assert html_blocks(open_card()).count(who) == 2  # the payment block and the history
+    assert "80 000₮ · Төлөгч: Тест Гэрээт ХХК" in html_blocks(manual(run_app(RECORD), "0002 ТЕС"))
+    page = html_blocks(open_owed(run_app(DASHBOARD)))
+    assert "Төлөгч: Тест Гэрээт ХХК · баталсан: Туршилт Б." in page
+    assert 'href="tel:99110001"' in page and 'href="tel:99110003"' in page
+
+
+def test_old_service_shows_no_payer(fake_api) -> None:
+    paid_without_phone(fake_api, payer=None)
+    at = open_card()
+    assert "Төлөгч" not in html_blocks(at)
+    click(on(undo_button(at), CARD), "Тийм, буцаах")
+    assert fake_api.payments == [(1, "undo_paid")]
+
+
+# --- a new service is never «Төлсөн» without a price ------------------------------------------
+
+
+def unpaid_no_price(fake: FakeApi, **extra: Any) -> dict:
+    """A truck whose latest service is new, «Авлага», and has no price."""
+    return paid_without_phone(fake, **{"price_mnt": None, "payment_status": "unpaid", "paid_at": None,
+                                       "driver_phone": "99110001", **extra})
+
+
+def test_card_paid_asks_for_the_price_first(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    assert PRICE_NEEDED in texts(at.error) and logic.PRICE_THEN_PAID in html_blocks(at)
+    assert fake_api.payments == [] and pay_buttons(at) == []           # only the price is asked now
+    at = save_price(on(at, CARD))                                      # still empty: nothing is cleared or paid
+    assert PRICE_NEEDED in texts(at.error) and fake_api.prices == fake_api.payments == []
+    at = save_price(on(at, CARD), "555")
+    assert fake_api.prices == [(1, 555_000)] and fake_api.payments == [(1, "paid")]
+    assert logic.PAYMENT_DONE["paid"] in texts(at.success) and pay_buttons(at) == ["Буцаах"]
+    assert "pay_price_card" not in keys(at.text_input)
+
+
+def test_card_price_first_keeps_the_low_price_question(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    at = save_price(on(at, CARD), "85000")
+    assert fake_api.prices == fake_api.payments == [] and at.warning
+    on(at, CARD).button(key="pay_price_ok_card").click().run()
+    assert fake_api.prices == [(1, 85_000)] and fake_api.payments == [(1, "paid")]
+
+
+def test_card_price_first_cancel_and_free_job(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    at = on(at, CARD).button(key="pay_price_cancel_card").click().run()
+    assert pay_buttons(at) == ["Төлсөн"] and fake_api.prices == fake_api.payments == []
+    at = on(at, CARD).button(key="pay_paid_card").click().run()
+    at = save_price(on(at, CARD), "0")                                 # free: «Төлсөн» by itself
+    assert fake_api.prices == [(1, 0)] and fake_api.payments == [] and not at.error
+
+
+def test_card_price_of_a_paid_service_cannot_be_removed(fake_api) -> None:
+    paid_without_phone(fake_api)
+    at = click(on(open_card(), CARD), "Үнэ засах")
+    at = save_price(on(at, CARD), "")
+    assert PAID_NEEDS_PRICE in texts(at.error) and fake_api.prices == []
+
+
+def test_card_old_service_without_a_price_is_paid_at_once(fake_api) -> None:
+    unpaid_no_price(fake_api, payer=None)
+    on(open_card(), CARD).button(key="pay_paid_card").click().run()
+    assert fake_api.payments == [(1, "paid")]
+
+
+def test_plate_screen_asks_every_missing_price_before_paying(fake_api) -> None:
+    """Three debts, two new ones without a price: nothing is paid until both prices are known."""
+    unpaid_no_price(fake_api, price_mnt=80000)
+    for sid, day in ((2, "2026-10-02"), (3, "2026-10-03")):
+        fake_api._add_service(1, {"service_date": day, "odometer_km": 200000 + sid, "oil_grade": "10W-40", "liters": 32.0})
+        set_payment(fake_api, sid, "unpaid", None, payer="driver", driver_phone="99110001")
+    at = click(on(plate_screen(fake_api), RECORD), "Төлсөн")
+    assert logic.price_first_text("2026-10-02") in html_blocks(at) and fake_api.payments == []
+    assert "btn_unpaid_paid" not in {b.key for b in at.button}
+    at.text_input(key="pay_price_plate").set_value("555").run()
+    at = on(at, RECORD).button(key="pay_price_save_plate").click().run()
+    assert logic.price_first_text("2026-10-03") in html_blocks(at)
+    assert at.text_input(key="pay_price_plate").value == "" and fake_api.payments == []
+    at.text_input(key="pay_price_plate").set_value("0").run()
+    at = on(at, RECORD).button(key="pay_price_save_plate").click().run()
+    assert fake_api.prices == [(2, 555_000), (3, 0)]
+    assert fake_api.payments == [(1, "paid"), (2, "paid")]             # 3 is free: nothing to pay
+    assert "Төлбөр бүртгэгдлээ." in texts(at.success) and "төлөгдөөгүй" not in html_blocks(at)
+
+
+def test_plate_screen_price_cancel_pays_nothing(fake_api) -> None:
+    unpaid_no_price(fake_api)
+    at = click(on(plate_screen(fake_api), RECORD), "Төлсөн")
+    at = on(at, RECORD).button(key="pay_price_cancel_plate").click().run()
+    assert at.button(key="btn_unpaid_paid").label == "Төлсөн" and fake_api.prices == fake_api.payments == []

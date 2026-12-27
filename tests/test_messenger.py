@@ -580,7 +580,8 @@ def test_service_gets_a_ref_mine_truck_none(client: TestClient, pg: Connection) 
     t = truck(client, "9988 НАА")
     assert len(ref_of(pg, t["service"]["id"])) == 8
     r = client.post("/services", json={"identifier": "9989 НАА", "company_name": "Test 9.15a", "engine_hours": 1200.5,
-                                       "oil_grade": "15W-40", "liters": 30, "service_date": "2026-09-01"})
+                                       "oil_grade": "15W-40", "liters": 30, "service_date": "2026-09-01",
+                                       "driver_phone": "99110009"})
     assert r.status_code == 201, r.text
     assert count(pg, "SELECT count(*) FROM messenger_refs WHERE service_id = :s", s=r.json()["service"]["id"]) == 0
 
