@@ -24,17 +24,17 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api.clock import ULAANBAATAR, get_now
-from src.api.config import ConfigError, MessengerSettings, messenger_settings
-from src.api.main import create_app
-from src.api.messenger import send as S
-from src.api.messenger import texts
-from src.api.messenger.cleanup import cleanup
-from src.api.messenger.logs import HideWebhookQuery
-from src.api.messenger.parse import KmMessage, is_no, is_yes, parse_km_message
-from src.api.messenger.refs import REF_ALPHABET, new_ref_code
-from src.api.routers.messenger import get_sender, signature_ok
-from src.api.routers.reminders import get_messenger_settings
+from backend.api.clock import ULAANBAATAR, get_now
+from backend.api.config import ConfigError, MessengerSettings, messenger_settings
+from backend.api.main import create_app
+from backend.api.messenger import send as S
+from backend.api.messenger import texts
+from backend.api.messenger.cleanup import cleanup
+from backend.api.messenger.logs import HideWebhookQuery
+from backend.api.messenger.parse import KmMessage, is_no, is_yes, parse_km_message
+from backend.api.messenger.refs import REF_ALPHABET, new_ref_code
+from backend.api.routers.messenger import get_sender, signature_ok
+from backend.api.routers.reminders import get_messenger_settings
 from tests.test_api_data import pg  # noqa: F401  (fixture)
 from tests.test_reminders import client, default_rules, new_service  # noqa: F401  (fixtures + helper)
 from tests.test_serving import model_dir  # noqa: F401  (fixture)
@@ -699,7 +699,7 @@ def test_cleanup_deletes_old_seen_and_expired_questions(pg: Connection) -> None:
 
 
 def test_fake_messenger_script_signs_like_meta(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scripts import fake_messenger as F
+    from backend.tools import fake_messenger as F
 
     monkeypatch.setenv("META_PAGE_ID", PAGE_ID)
     event = F.build_event(PSID, "9988НАА 871234", None, False, 1)

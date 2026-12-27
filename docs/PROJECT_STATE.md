@@ -21,7 +21,7 @@
 
 ### How we work
 - PM chat plans, writes short briefs (goal, deliverable, done-when, do-not), reviews handoffs critically. Ari pastes briefs into Claude Code and handoffs back.
-- **ONE Claude Code session at a time** (D-100). **Done = CI green on pushed commit + run link** (D-099). Big tasks: STEP 1 plan → PM review → build (-2 backend / -3 UI). **Plans are saved in the repo as docs/plans/<task>_plan.md** (D-143).
+- **ONE Claude Code session at a time** (D-100). **Done = CI green on pushed commit + run link** (D-099). Big tasks: STEP 1 plan → PM review → build (-2 backend / -3 UI). **Plans are saved in the repo as docs/archive/plans/<task>_plan.md** (D-143).
 - Ari's preferences: short prompts, step-by-step instructions, explain code and commands in simple English, few questions (PM decides small things), state file named with version, PM creates/edits files only on explicit "do it".
 - Claude Code never edits PROJECT_STATE (PM owns it); exception = copying an approved file unchanged (DOC-1).
 - **Commit the state file the same day** (RISK-18 hit twice on 11-04).
@@ -44,7 +44,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 **SMS texts (D-135):**
 - Reminder (TXT-1 B, 2 SMS): `Сайн байна уу! {plate}: {date}-нд {oil} тос солиулсан. Дахин солих хугацаа боллоо. Wolf Oil: {contact}`
 - Km check with link (when MESSENGER_ENABLED=true and MESSENGER_PAGE_USERNAME set; 130/134 chars = 2 SMS): `Сайн байна уу! {plate} машины одоогийн км-ээ хариу бичнэ үү эсвэл https://m.me/WolfCenterMongolia?ref={code} Wolf Oil: {contact}`
-- Km check without link (2 SMS): dated text, ends «Wolf Oil: {contact}» (no «Гео-Эксперт»). Exact wording = code (src/api).
+- Km check without link (2 SMS): dated text, ends «Wolf Oil: {contact}» (no «Гео-Эксперт»). Exact wording = code (backend/api).
 
 **Dashboard (9.12, D-125):** period KPIs, 4 segment cards, «Төлбөр» hidden (Artlab), search + filter + table + truck panel + Excel.
 
@@ -63,7 +63,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | 9.2 | Photos 12 months (D-132) | not started; **migration 013** (§9 brief updated) |
 | 9.2b | OneDrive copy of photos | Later |
 | 9.6b-1…5 | Artlab payments code (read-only, tables 008/009, UI hidden) | ✅ deployed, unused |
-| 9.6c-1 | Artlab probe plan | ✅ 3b5860e, CI 41828815323 (docs/plans/9.6c_plan.md) |
+| 9.6c-1 | Artlab probe plan | ✅ 3b5860e, CI 41828815323 (docs/archive/plans/9.6c_plan.md) |
 | 9.6c-2 | Probe safety gaps G1–G6 | ✅ 40bcfc6, CI 41835242793 |
 | 9.6c-2b | Plate check in Python (fails loud), sort-safe newest date, months probe | ✅ committed, CI green (hash not recorded) |
 | 9.6c-2c | Sales endpoint report (docs only) | ✅ report: only /pos/bills + /im/orders |
@@ -71,12 +71,12 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | 9.6 | Artlab payment matching | ⏸ **BLOCKED on Artlab** (no sales endpoint, D-139). Timers stay off |
 | 9.6b-T | Transfers → «Төлсөн (дараа)» | ⏸ with 9.6 |
 | 9.7 / 9.7b | gitleaks in CI | ✅ |
-| 9.8 | Demo wipe | ✅ 11-05 (scripts/wipe_demo.sh, own backup first) |
+| 9.8 | Demo wipe | ✅ 11-05 (deploy/scripts/wipe_demo.sh, own backup first) |
 | 9.10 | Smartcar.mn email | send or drop (Ari) |
 | 9.11 | CallPro automatic SMS (D-127) | ⏳ written answers → sign ~Dec 1–10 → STEP 1; live before 2027-01-16 |
 | 9.12 / 9.12-2 / 9.12-3 | Dashboard | ✅ deployed |
 | 9.14a-1…3b | Km/day engine | ✅ deployed |
-| 9.15a-1 | Messenger plan | ✅ a4e0f02, CI 41816841219 (docs/plans/9.15a_plan.md) |
+| 9.15a-1 | Messenger plan | ✅ a4e0f02, CI 41816841219 (docs/archive/plans/9.15a_plan.md) |
 | 9.15a-2 | Messenger backend, migration 011 | ✅ CI 41821455912, deployed 11-05 (webhook 403 unsigned, cleanup timer) |
 | 9.15a-3 | SMS link, «Шалгах» tab, texts, Get Started check, migration 012 | ✅ CI 41984303805, deployed 11-05 |
 | 9.15a-4 | Meta: portfolio "Geo Expert Trade" → add Page + app → business verification → greeting → App Review (pages_messaging) | ⏳ Ari (slow, RISK-32) |
@@ -102,7 +102,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | D-140 | 11-05 | 9.16a plate screen as in §1. Payment status will be marked by hand in our app until Artlab works (9.16b); unpaid label = «Авлага», paid = «Төлсөн» | APPROVED by Ari |
 | D-141 | 11-05 | Domain = app.geoexpert.mn (geoexpert.mn registered + DNS at Datacom, nameservers dns.mn). Only an A record app → 168.144.143.203 added; website (@, www → 202.131.4.3) and Google/mail records untouched. DOMAIN in .env switched; Caddy got the certificate; Meta webhook = https://app.geoexpert.mn/messenger/webhook | DONE |
 | D-142 | 11-05 | Migrations: 011 Messenger, 012 reading reviewed_at. Next free = 013 (whichever of 9.16b / 9.2 is built first) | NOTED |
-| D-143 | 11-05 | Process: plans saved as docs/plans/*.md; secrets typed by Ari on the server with nano (not echo, not chat, not screenshots); check .env with name + length only (`awk -F= '/^NAME/{print $1, length($2)}' .env`); Caddyfile change → `restart caddy` | APPROVED (PM) |
+| D-143 | 11-05 | Process: plans saved as docs/archive/plans/*.md; secrets typed by Ari on the server with nano (not echo, not chat, not screenshots); check .env with name + length only (`awk -F= '/^NAME/{print $1, length($2)}' .env`); Caddyfile change → `restart caddy` | APPROVED (PM) |
 
 ---
 
@@ -112,7 +112,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 - Findings: paymethods = Бэлэн (CASH), Карт + Мобайл (NON_CASH), Зээл (LOAN) → credit = LOAN confirmed by data. Bank transfers likely under «Мобайл». POS bills: 12 ever. Invoices: 0. Reports (folder 50) are POST (Trial balance, Account transaction, Fixed asset, Product balance, POS employee rating, Contracts).
 - Accountant's base: admin@geoexpert, base "geoexpert – Geo Expert Trade LLC", company "Geo Expert LLC", app02.artlab.mn, db11.
 - **Questions sent to Ider (Viber):** (1) when will an endpoint for financial-system sales exist? (2) does Account transaction on the receivables account show entity, date, amount, description → per-company Авлага? (3) new password by phone.
-- Probe tooling ready: `deploy/artlab_probe.sh paymethods | bills | acc-txn | months | invoices`, output /root/artlab_probe/, privacy check exits 4 if it cannot run.
+- Probe tooling ready: `deploy/scripts/artlab_probe.sh paymethods | bills | acc-txn | months | invoices`, output /root/artlab_probe/, privacy check exits 4 if it cannot run.
 
 ---
 
@@ -130,13 +130,13 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 ## 6. Server & deploy facts
 
 - DigitalOcean Singapore 1 vCPU / 2 GB, Ubuntu 24.04. `ssh root@168.144.143.203`, repo `~/oil-change-predictor`. `gh` Mac-only. Address https://app.geoexpert.mn.
-- Deploy: `systemctl start ocp-backup.service` (if DB change; `ls -lt /root/backups | head -3`) → `git pull` → `docker compose -f docker-compose.prod.yml build` → `… run --rm api python -m scripts.migrate` (BEFORE up) → `… up -d` (`--force-recreate api` after .env change; **`restart caddy` after a Caddyfile change**) → `… ps`. ("dc" in handoffs = `docker compose -f docker-compose.prod.yml`.)
+- Deploy: `systemctl start ocp-backup.service` (if DB change; `ls -lt /root/backups | head -3`) → `git pull` → `docker compose -f docker-compose.prod.yml build` → `… run --rm api python -m backend.database.migrate` (BEFORE up) → `… up -d` (`--force-recreate api` after .env change; **`restart caddy` after a Caddyfile change**) → `… ps`. ("dc" in handoffs = `docker compose -f docker-compose.prod.yml`.)
 - Services: api, caddy, db, ui; artlab-sync only with `--profile sync`.
 - DB shell: `docker compose -f docker-compose.prod.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'`.
 - .env (names only): UI_PASSWORD, AUTH_SECRET, DOMAIN=app.geoexpert.mn, OLD_DOMAIN, GEO_EXPERT_PHONE/CONTACT_PHONE, OIL_INTERVAL_KM=12000, optional REMINDER_DAYS/AT_RISK_DAYS/REMINDER_LEAD_DAYS/KM_CHECK_DAYS; MESSENGER_ENABLED=true, MESSENGER_OTN_ENABLED (not set = false), MESSENGER_PAGE_USERNAME=WolfCenterMongolia; META_VERIFY_TOKEN (64), META_GRAPH_VERSION=v27.0, META_PAGE_TOKEN (206), META_APP_SECRET (32), META_PAGE_ID (15); ARTLAB_URL/USER/PASS (sync only). Each name exactly once.
 - systemd timers: ocp-backup (19:00 UTC), ocp-messenger-cleanup (19:30 UTC = 03:30 UB). ocp-artlab-* NOT installed.
 - Migrations up to **012**. API contract **v0.21** (docs/api_contract.md = source of truth). CI ubuntu-24.04.
-- Messenger script: `… exec api python -m scripts.messenger_get_started` (prints payload/greeting, never the token).
+- Messenger script: `… exec api python -m backend.tools.messenger_get_started` (prints payload/greeting, never the token).
 
 ---
 
@@ -193,7 +193,7 @@ months (DB link cleared, row kept). Report photo disk use.
 PLAN MUST SAY: how the photo travels recognize → save today and your
 change; files/endpoints/migration; where deletion runs; tests; storage
 per 1000 photos; backup impact (8.2c); risks.
-DELIVERABLE: docs/plans/9.2_plan.md, committed + pushed, CI green.
+DELIVERABLE: docs/archive/plans/9.2_plan.md, committed + pushed, CI green.
 DO NOT: code, deploy, Artlab, OneDrive, edit PROJECT_STATE.
 ```
 
@@ -245,9 +245,9 @@ Status: ✅ covered by plan · 🟡 covered but at risk · 🔴 gap — action n
 | R3 | F-Score, Latency P99, inference speed, business ROI | F2, Backend, Slide 11 | 🟡 | F-score needs a classification view → derived from status buckets (OK/due soon/overdue). P99 measured by load test. ROI needs Ari's real business numbers. Business metric = reminder hit rate (D-036). |
 | R4 | FastAPI, CI/CD, web interface, Cloud; not local, working link | Backend, Frontend, Deploy | 🟡 | YOLO + torch images are heavy for free tiers — memory risk. See RISK-04. |
 | R5 | Core ML metrics: RMSE (regression), F-Score, ROC-AUC, Feature Importance | F2 | ✅ | RMSE, MAE, R² primary; F1 + ROC-AUC on derived "overdue" class. |
-| R6 | CV track: custom CNN vs transfer learning; mAP, IoU, Accuracy | DL | 🟡 | 3.3 done (EasyOCR vs custom char CNN, docs/cv_ocr_results.md, commit 687f0e9). PM review of numbers pending. |
+| R6 | CV track: custom CNN vs transfer learning; mAP, IoU, Accuracy | DL | 🟡 | 3.3 done (EasyOCR vs custom char CNN, docs/reports/cv_ocr_results.md, commit 687f0e9). PM review of numbers pending. |
 | R7 | 5 mandatory steps: EDA & cleaning, Feature Eng., Multi-model, Metrics, XAI (SHAP) | F2 | ✅ | All in Phase 2. |
-| R8 | Unified data pipeline against training–serving skew | F2 + Backend | ✅ | One shared module `src/common/features.py` used by training AND API. |
+| R8 | Unified data pipeline against training–serving skew | F2 + Backend | ✅ | One shared module `backend/common/features.py` used by training AND API. |
 | R9 | API → Docker → Cloud → CI/CD → demo | Deploy | ✅ | Phase 5. |
 | R10 | TCO for 3 infra tiers (MVP / mid / enterprise) + revenue model | Slide 10–11 | 🟡 | Needs real price lookups at time of writing + Ari's business model choice. |
 | R11 | 13-slide structure + LIVE demo mandatory | Presentation | ✅ | Slide map in §9. Backup demo video mandatory too. |
@@ -290,7 +290,7 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | 1.4b | Service dates for repeat trucks (D-046) | Data Eng + Ari | ✂ CUT Oct 12 (D-063) — dates not findable in Messenger. Script stays in repo for future use |
 | 1.1b | Schema migration: destination on service record + destinations reference table (name, route category, one-way km, round-trip days, source) | Data Eng | ✅ DONE Oct 6 — migration 001 (plain SQL up/down, psql --single-transaction), 7 destinations seeded, nullable destination_id + destination_raw, 16 tests (112 pass locally; DB tests skip in CI until 6.2), data_dictionary v0.2 |
 | 1.1c | Migration 002: name_mn for destinations (D-040, D-062) | Data Eng | ✅ ACCEPTED Oct 12 — contract v0.6 (name_mn nullable); UB city + Other unlabeled → migration 004 in 6.1 (labels pending Ari: "Улаанбаатар хот" / "Бусад") |
-| 1.2 | Synthetic rules (1.2a): research + Ari inputs → docs/synthetic_rules.md → Ari marks ✓/✗. Redesigned per D-033–D-036. First draft (Oct 5) was lost/never saved; rewritten from scratch Oct 6 | Data Eng + Ari | ✅ DRAFT DONE (OSRM distances, 7 variations, 13 noise rules, 16 open items) → ⏳ BLOCKED on Ari: A1–A4 + ✓/✗ |
+| 1.2 | Synthetic rules (1.2a): research + Ari inputs → docs/reports/synthetic_rules.md → Ari marks ✓/✗. Redesigned per D-033–D-036. First draft (Oct 5) was lost/never saved; rewritten from scratch Oct 6 | Data Eng + Ari | ✅ DRAFT DONE (OSRM distances, 7 variations, 13 noise rules, 16 open items) → ⏳ BLOCKED on Ari: A1–A4 + ✓/✗ |
 | 1.3 | Synthetic generator with noise injection — unknowns as config ranges (D-045) | Data Eng | ✅ DONE Oct 10 — 500 trucks, 3,845 clean / 3,927 dirty rows, seed 42 reproducible, every param tagged; days to next change p5 36 / median 58 / p95 88; real comparison pending 1.4b |
 | 1.4 | Cleaning script (tested on dirty file + noise_log) | Data Eng | ✅ DONE Oct 10 — 3,927 → 3,845 rows; precision/recall 100% on own noise (circular — see D-048); 0 truck identity errors; 274 tests pass |
 | 1.4c | Real record intake template / Excel column mapping | Data Eng | LATER (post-defense; not needed for real test, which uses 1.4b intervals) |
@@ -300,33 +300,33 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | 2.5 | Calibration check vs real 1.4b intervals (D-050) | ML Eng | ✂ CUT (D-063) — moved to Later: calibrate once the live system has collected real dated services |
 | 2.4 | SHAP (Ridge + XGBoost) + D-038 variation-off check + derived status F1/ROC-AUC (D-007) + reminder metric with D-051 window (1–14 days) | ML Eng | ✅ ACCEPTED Oct 12 (commit pending) — SHAP additive (err ≤1e-4); macro F1 B0 .61 / B1 .56 / Ridge .63 / RF .63 / XGB .64; ROC-AUC overdue .50/.63/.68/.65/.65; hit rate 1–14 d B0 33.7% / B1 21.3% / Ridge 36.6% (+3.0, CI −3.9..+9.2) / RF 35.1% / XGB 35.6%; D-038 "needs a look" (D-059); serving = Ridge, buffer 9 d |
 | 2.4b | Replace n_prior_visits with has_history 0/1 in features.py (censoring artifact, D-058); retrain; rerun evaluate + D-038; refresh ml_results.md (1–14 window) | ML Eng | ✅ ACCEPTED Oct 12 (commit pending Ari OK) — MAE unchanged (Ridge 11.9, B0 12.3); hit 1–14 Ridge 37.6% vs B0 33.7% (+4.0, CI −4.0..+11.2 → ML ≈ B0); buffer Ridge 7; top SHAP now km_per_day_hist, past_late_share, one_way_km; D-038 gain +0.31 (CI +0.08..+0.58) → D-060; 340 tests pass |
-| 2.1b | notebooks/01_eda.ipynb filters on n_prior_visits → KeyError on rerun; one-line fix | ML Eng | LATER (before slide charts are regenerated) |
+| 2.1b | ml/notebooks/01_eda.ipynb filters on n_prior_visits → KeyError on rerun; one-line fix | ML Eng | LATER (before slide charts are regenerated) |
 | 3.1 | Labeling setup (Label Studio local, box + plate_type + plate_text) | CV Eng | ✅ DONE (export tested) |
 | 3.1c | Pre-label with pretrained detector (oim YOLOv9-t, thr 0.6) → import as predictions | CV Eng | ✅ DONE |
 | 3.1d | Ari checks boxes + types Cyrillic plate text | Ari | ✅ DONE — 183 labeled, 9 skipped, 135 trucks, 35 repeat trucks (83 photos), all 183 match 4 digits + 3 Cyrillic |
 | 3.2 | Vehicle-grouped split + YOLO fine-tune + eval vs pretrained oim | CV Eng | ✅ DONE — test (27 img / 20 trucks): yolo26n mAP50 0.991, P 0.93, R 1.00, 21.5 ms MPS; oim P 0.73 (10 false boxes) |
-| 3.3 | Recognition: pretrained OCR vs custom CNN — REDUCED scope: small CNN on character crops, same split.json | CV Eng | ✅ DONE (commit 687f0e9) — EasyOCR vs custom char CNN, docs/cv_ocr_results.md + 2 figures. PM review of metrics pending (no handoff received) |
+| 3.3 | Recognition: pretrained OCR vs custom CNN — REDUCED scope: small CNN on character crops, same split.json | CV Eng | ✅ DONE (commit 687f0e9) — EasyOCR vs custom char CNN, docs/reports/cv_ocr_results.md + 2 figures. PM review of metrics pending (no handoff received) |
 | 3.4 | Normalization + confidence fallback (pulled forward: independent of synthetic data) | CV Eng | ✅ DONE Oct 6 — read_plate() + normalize_plate(); 21 letters seen; 183/183 labels pass format; 291 tests pass |
-| 4.1 | FastAPI skeleton + DB + migrations (decide: keep plain SQL or move to Alembic) | Backend Eng | ✅ DONE Oct 6 — src/api (config, db, /health 200/503), Dockerfile (310 MB, non-root), compose "api", requirements-api.txt; 130 tests pass locally |
+| 4.1 | FastAPI skeleton + DB + migrations (decide: keep plain SQL or move to Alembic) | Backend Eng | ✅ DONE Oct 6 — backend/api (config, db, /health 200/503), Dockerfile (310 MB, non-root), compose "api", backend/requirements.txt; 130 tests pass locally |
 | 4.2 | Endpoints per contract (§8) — data endpoints only (lookup, services, vehicle card, segments); prediction field null until 4.3 | Backend Eng | ✅ DONE Oct 6 — 4 endpoints, plates.py (spaces/case only), contract docs/api_contract.md v0.2, 204 tests pass locally |
-| 4.2b | GET /destinations (dropdown, name_mn when 002 lands), lookup by fleet_no, case/space-insensitive company match, same-vehicle same-day duplicate guard (409 + force flag) | Backend Eng | ✅ DONE Oct 6 — api_contract v0.3, src/api/matching.py, 232 tests pass |
+| 4.2b | GET /destinations (dropdown, name_mn when 002 lands), lookup by fleet_no, case/space-insensitive company match, same-vehicle same-day duplicate guard (409 + force flag) | Backend Eng | ✅ DONE Oct 6 — api_contract v0.3, backend/api/matching.py, 232 tests pass |
 | 4.3 | Model + CV serving | Backend Eng | ✅ ACCEPTED Oct 12 (commit pending Ari OK) — prediction in card + GET /vehicles/{id}/prediction (method ridge/b1/b0, fallback_reason, model_version); POST /plates/recognize = yolo26n + char CNN, both ONNX/onnxruntime CPU, no torch in image; 27 test photos: 19/27 exact, 9 auto-filled correct, 18 → manual, 0 wrong auto-fills (= 3.3); recognize median 50 ms / p95 106 ms; RAM idle 190 MB, after use 308 MB; image 1.05 GB unpacked; contract v0.4; 469 tests pass |
 | 4.4 | Segments + reminders (D-065, D-066) + small fixes: fleet_no dash-insensitive; HEIC upload | Backend Eng | ✅ ACCEPTED Oct 12 (commit pending Ari OK) — GET /reminders/due, POST /reminders/{service_id}/sent (idempotent, table reminders_sent, migration 003); at_risk from served prediction; buffers from model files (ridge 7, B0 12, B1 1); message 130–135 chars; contract v0.5; 500 tests pass. Open: Ari approves message wording + real contact phone (D-068) |
 | 5.1–5.3 | Streamlit skeleton + Recording mode + Lookup/vehicle card — iMac, branch `ui` | Frontend (iMac) | ✅ ACCEPTED Oct 12 (commit to ui pending Ari OK) — Mongolian UI, HTTP-only; record (pre-fill, fresh odometer + destination, free-text destination + route, 409 → force); lookup by plate/phone/fleet no.; card null-safe; login via UI_PASSWORD; views/ not pages/ (login bypass found + regression test); 58 UI tests; verified in Chrome 390×844, no horizontal scroll |
 | 5.3b | Wire recognize + prediction (iMac T2) | Frontend (iMac) | ✅ ACCEPTED Oct 12 — main (v0.5) merged into ui; photo → recognize automatically → clear read looks up at once, needs_manual pre-fills plate_raw and waits; any recognizer error → manual entry; card prediction tinted by status + progress bar + method note; 67 UI tests, 565 total. Live clear-read path still to verify on the Mac (ONNX files not on iMac) |
 | 5.3c | Design v2 (iMac T3) | Frontend (iMac) | ✅ ACCEPTED (caa6789) — all views guarded by login; «Сүүлд үзсэн» session-only, no phone stored |
 | 5.4 | Manager dashboard (iMac T4) | Frontend (iMac) | ✅ ACCEPTED (21124d2 = DEMO-KNOWN-GOOD) — segment tiles, due list «Илгээх» / «Эрсдэлтэй», message + copy, «Илгээсэн» idempotent. AT_RISK_GRACE_DAYS=7 duplicated in UI → removed after D-074 |
-| T5 | UI quality + src/ui/Dockerfile (iMac) | Frontend (iMac) | ✅ ACCEPTED (429fc09) — non-root image 180 MB, ~60 MB RAM; docs/ui_run.md (§3 prod compose values for 6.1); 592 passed / 3 skipped |
+| T5 | UI quality + frontend/Dockerfile (iMac) | Frontend (iMac) | ✅ ACCEPTED (429fc09) — non-root image 180 MB, ~60 MB RAM; docs/guides/ui_run.md (§3 prod compose values for 6.1); 592 passed / 3 skipped |
 | T6 | Ari's UX changes (iMac) | Frontend (iMac) | ✅ ACCEPTED by PM on summary (D-073); handoff file to be pasted for record |
 | T7 | Design polish (lighter fonts, fewer borders) — visual only | Frontend (iMac) | ❓ status unknown — `ui` retired (D-080); check origin/ui for unmerged commits in UI-RETIRE |
-| UI-RETIRE | Merge any remaining `ui` commits into main, delete `ui` (local + origin), rewrite docs/IMAC_BRIEFING.md as backup guide, update CLAUDE.md | Mac | TODO (origin/ui still exists, seen Oct 16) |
-| 5.9 | Merge ui → main + local demo prep | Integrator (Mac) | ✅ DONE Oct 13 — merge 32814da, CI green; demo path 14/14 at 390 px; docs/demo_runbook.md; plate reading end-to-end = 4.3 results (27/27 detected, 9 auto-read, 0 wrong) |
+| UI-RETIRE | Merge any remaining `ui` commits into main, delete `ui` (local + origin), rewrite docs/archive/IMAC_BRIEFING.md as backup guide, update CLAUDE.md | Mac | TODO (origin/ui still exists, seen Oct 16) |
+| 5.9 | Merge ui → main + local demo prep | Integrator (Mac) | ✅ DONE Oct 13 — merge 32814da, CI green; demo path 14/14 at 390 px; docs/guides/demo_runbook.md; plate reading end-to-end = 4.3 results (27/27 detected, 9 auto-read, 0 wrong) |
 | 5.9b | HOTFIX home navigation (Сануулга card not clickable after T7) | Mac | ✅ DONE Oct 13 — st.button + st.switch_page; «Сүүлд үзсэн» dead spot fixed; 0 console errors; 654 tests |
 | 5.3d | Camera hint «Дугаарыг 2–3 метрээс, урдаас нь авна уу» (+ plate frame if easy) | Mac (iMac-OK) | ❓ status unknown — no handoff received; run before freeze or cut. Ari also instructs workers to photograph closer |
 | 0.7 | Repo cleanup (branch chore/cleanup): placeholders removed, README rewritten (run, demo, honest results), pretrained .pt → models/pretrained/, parent CLAUDE.md → ~/Downloads/Capstone/old/ | Mac | ✅ MERGED Oct 16 (PR #1, main = 8d9af2b, includes 3.6a) |
 | 7.0 | Progress-check demo (local) | Ari | ✅ DONE Oct 13 — went well |
 | 3.5 | Plate fallback for small plates / harsh light: detect at 1280 on no_plate; wider crop + upscale + CLAHE on empty/low_confidence; tune on val, report test, wrong auto-fills must stay 0; time-box 3 h. Note: 4/27 test plates fail segmentation ("empty") — the main target | CV Eng | TODO — cut #0 if behind |
-| 3.6a | Pre-label 44 new photos ("More photos") in Label Studio project plates_new with fine-tuned yolo26n (D-083) | CV Eng | ✅ ACCEPTED Oct 16 — 41/44 boxes at ≥0.6, 26 ms/photo CPU, ONNX = .pt (0 diffs); src/cv/ls_setup.py; docs/labeling_howto.md |
+| 3.6a | Pre-label 44 new photos ("More photos") in Label Studio project plates_new with fine-tuned yolo26n (D-083) | CV Eng | ✅ ACCEPTED Oct 16 — 41/44 boxes at ≥0.6, 26 ms/photo CPU, ONNX = .pt (0 diffs); ml/vision/ls_setup.py; docs/guides/labeling_howto.md |
 | 3.6 | Retrain char CNN on old + new labels (YOLO unchanged, D-081) | CV Eng | ✅ DONE Oct 16 — v1 KEPT (D-086). 42 photos after dedupe (D-084), chars 784 → 994; old test (27): exact 19 → 20, auto-filled 9 → 14, wrong 0 → 0; McNemar exact p = 1.0; v2 saved as char_cnn_v2.onnx; 675 tests pass. Field tests: none exist |
 | 3.6b | Char CNN: field augmentation + val-only tuning (epochs, strength, per-model threshold); test once; target D-087 | CV Eng | ✅ DONE Oct 16 — target NOT met: val winner = v2 recipe (no aug, 60 ep, thr 0.60, weights = v2); test v1 9 / v2 14 / v3 14 of 27 correct auto-fills, 0 wrong (need 18) → v1 stays. Augmentation: more exact reads on val but confident errors → needs thr 0.70–0.95 → fewer safe auto-fills. Ceiling 23/27 (4 plates fail segmentation). Recognizer reads threshold from char_cnn_version.json (D-089). 693 tests pass |
 | 3.6c | Fix ocr_extend.py section marker "## Task 3.6" (prefix of "## Task 3.6b" → re-running compare deletes the 3.6b section) | CV Eng | LATER — 5 min, before anyone re-runs `ocr_extend compare` |
@@ -338,13 +338,13 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | 2.9 | Noise floor + vehicle-grouped CV tuning + 80% prediction range; test once | ML Eng | ✅ DONE Oct 17 — oracle test 11.34 · Ridge 12.30 · B0 13.28 · B1 17.19; Ridge closes ~half the reachable gap (vs B0 +0.98 d, CI +0.38..+1.55). Tuned best CV gain +0.06 < 0.3 → NOT kept (D-093). Range: train OOF residual p10–p90, coverage 83.2% on test, width ~40 d; API v0.9 range_low/high_date. serving_params re-exported (9 routes, B0 53 d). 781 tests. D-094 |
 | 5.5 | One-tap «Viber-ээр илгээх» (viber://forward, pre-filled Mongolian text) + «Илгээсэн үү?» → POST /sent | Frontend | ✅ ACCEPTED Oct 16 (D-091) — 740 tests; real-phone check pending (Android empty-tab risk) |
 | 7.2a | Live-demo photo test: print the demo plate "1001 УБА" on paper, check the detector + CNN read it (detector was trained on real truck plates — may fail); fallback = demo photo file or manual entry | Ari + PM | TODO — by Oct 16 |
-| 4.5 | Demo seed (RISK-06) | Data Eng | ✅ ACCEPTED Oct 12 — 40 trucks / 105 services placed with the served model; as of seed day: new 8 / returning 11 / loyal 17 / at risk 4, due list 7, methods ridge 29 / b1 9 / b0 2; refuses non-empty DB; demo path in docs/demo_data.md; 532 tests pass |
+| 4.5 | Demo seed (RISK-06) | Data Eng | ✅ ACCEPTED Oct 12 — 40 trucks / 105 services placed with the served model; as of seed day: new 8 / returning 11 / loyal 17 / at risk 4, due list 7, methods ridge 29 / b1 9 / b0 2; refuses non-empty DB; demo path in docs/guides/demo_data.md; 532 tests pass |
 | 5.0 | UI design mockup (Design canvas, phone flow: login, home, record, search, card) — Ari + PM iterate, then addendum to iMac | PM + Ari | ▶ IN REVIEW (v2: modern look, simplified card) |
-| 6.1 | Deploy prep (host-agnostic): migration 004 (labels) + apply-missing-migrations script (D-041, D-069) + docker-compose.prod.yml (db + api + ui + Caddy HTTPS, models mount, export_serving step) + runbook docs/deploy.md | Backend Eng | ✅ ACCEPTED Oct 16 (with 6.2 + 4.4b) — prod compose (db/api/ui/Caddy 2.11.7, only Caddy exposed), scripts/migrate.py (idempotent), migration 004, docs/deploy.md, CI with Postgres + UI tests + image builds; local https://localhost OK; RAM ≈ 430 MiB; 731 tests. D-090 |
-| 6.2 | CI: Postgres service so DB tests run + requirements-ui.txt so UI screen tests run; build API image; known flake: exit 134 after all tests pass (native teardown) → handle | Backend Eng | ▶ BRIEF RE-ISSUED Oct 12 (with 6.1 + 4.4b) |
+| 6.1 | Deploy prep (host-agnostic): migration 004 (labels) + apply-missing-migrations script (D-041, D-069) + docker-compose.prod.yml (db + api + ui + Caddy HTTPS, models mount, export_serving step) + runbook docs/deploy.md | Backend Eng | ✅ ACCEPTED Oct 16 (with 6.2 + 4.4b) — prod compose (db/api/ui/Caddy 2.11.7, only Caddy exposed), backend/database/migrate.py (idempotent), migration 004, docs/deploy.md, CI with Postgres + UI tests + image builds; local https://localhost OK; RAM ≈ 430 MiB; 731 tests. D-090 |
+| 6.2 | CI: Postgres service so DB tests run + frontend/requirements.txt so UI screen tests run; build API image; known flake: exit 134 after all tests pass (native teardown) → handle | Backend Eng | ▶ BRIEF RE-ISSUED Oct 12 (with 6.1 + 4.4b) |
 | 4.4b | Add `segment` to GET /reminders/due items (contract v0.7) so the UI drops its copy of the D-007 rule | Backend Eng | ▶ in 6.1 brief (status unknown) |
 | 6.3 | Deploy: login + HTTPS + domain (D-061) | DevOps | ✅ DONE Oct 19 — DigitalOcean Singapore 1 vCPU / 2 GB, Ubuntu 24.04, ufw 22/80/443, key-only SSH, swap, Docker 29.9.1; repo via read-only deploy key; models rsynced (byte-identical); .env root-only (secrets typed by Ari); migrate 001–005 (2nd run no-op); seed as-of 2026-10-20: 40 trucks / 105 services, new 8 / returning 11 / loyal 17 / at risk 4, 8 due; Let's Encrypt via sslip.io. Runbook fixes: openrsync path bug, real clone steps, 8 due. Phone test OK (mobile data). Test truck 1001УАМ (manual entry, not auto-fill) deleted |
-| 6.4 | P99 latency | DevOps | ✅ DONE Oct 19 — server (private net, 200 calls): plate read P50 430 / P99 1,105 ms (model work P99 464 ms; synthetic photo, CNN step not included), prediction P99 111 ms; /health over HTTPS from UB home Wi-Fi P99 463 ms (ping ~111 ms → mostly network). ~8× slower than Mac (1 shared vCPU). Not measured: concurrent users. docs/latency_6_4.json, deploy.md §10 |
+| 6.4 | P99 latency | DevOps | ✅ DONE Oct 19 — server (private net, 200 calls): plate read P50 430 / P99 1,105 ms (model work P99 464 ms; synthetic photo, CNN step not included), prediction P99 111 ms; /health over HTTPS from UB home Wi-Fi P99 463 ms (ping ~111 ms → mostly network). ~8× slower than Mac (1 shared vCPU). Not measured: concurrent users. docs/reports/latency_6_4.json, deploy.md §10 |
 | 7.1 | 13-slide deck | PM + Ari | ▶ v1 exists (PDF, 13 slides, follows course structure); corrections sent (slides 1,2,3,4,5,7,8,9,13); slide 12 costs: MVP ≈ $15 (DO 2 GB $12 + backup $2.40), Mid ≈ $45 + SMS, Enterprise $300+ [ESTIMATE]; ROI waits on Ari price + margin |
 | 7.1b | Teacher request: 3 professional-but-understandable architecture diagrams — DB architecture (slide 3), ML + CV training architecture (slide 5), system architecture + MLOps (slide 8); same colours, ≤8 boxes, real tool names + Mongolian labels | PM + Ari | TODO — after freeze, Sun/Mon |
 | 6.5 | TCO 3 tiers + ROI | PM + Ari | TODO |
@@ -370,7 +370,7 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | D-012 | 2026-09-30 | Model line-up: Prediction = fixed-interval baseline, Linear/Ridge Regression, Random Forest, XGBoost + SHAP. CV = Ultralytics YOLO (smallest size) for detection; recognition compares pretrained OCR (EasyOCR or PaddleOCR) vs custom PyTorch CNN | Meets multi-model + custom-vs-transfer requirements | APPROVED by Ari (OCR Cyrillic support must be verified by CV Eng) |
 | D-013 | 2026-09-30 | Services: GitHub + GitHub Actions, Supabase, Docker, Colab/Kaggle (GPU training), Label Studio or CVAT (private labeling), backend host TBD in P6 (HF Spaces / Render — check current free-tier limits), Vercel (frontend), Open-Meteo (candidate external API), Locust (P99) | All free tier = MVP TCO tier | APPROVED by Ari (host choice open) |
 | D-014 | 2026-09-30 | Workflow: PM chat = planning/decisions/briefs/handoff reviews. Role chats cannot see each other; Ari relays briefs and handoff reports. PROJECT_STATE.md in Project files is the single source of truth (replace old version on every update). Optional Mentor/Q&A chat for learning questions | Chats are isolated | APPROVED |
-| D-015 | 2026-09-30 | Repo privacy rules: data/**, models/**, .env, all photo types, *.csv/*.xlsx ignored everywhere; only docs/figures/*.png allowed. If tests need small sample CSVs later, add exception `!tests/fixtures/**` with SYNTHETIC data only | Protect real driver/plate data (RISK-06) | APPROVED (verified by PM test) |
+| D-015 | 2026-09-30 | Repo privacy rules: data/**, models/**, .env, all photo types, *.csv/*.xlsx ignored everywhere; only docs/reports/figures/*.png allowed. If tests need small sample CSVs later, add exception `!tests/fixtures/**` with SYNTHETIC data only | Protect real driver/plate data (RISK-06) | APPROVED (verified by PM test) |
 | D-016 | 2026-09-30 | PROJECT_STATE.md lives in 2 places: Claude Project files + repo docs/. On every new version, replace both (commit message: `docs: PROJECT_STATE vX.Y`) | Roles read Project files; repo is the portfolio | APPROVED |
 | D-017 | 2026-09-30 | Claude Code usage: web role chats plan/explain; Claude Code may execute tasks inside the repo. Context comes from repo files only: CLAUDE.md (auto-read) + docs/PROJECT_STATE.md. `.claude/settings.json` denies reading .env and data/raw/**. Real data: Claude Code writes/tests cleaning scripts on synthetic or masked data; Ari runs them on real data and shares summaries only | Claude Code cannot see claude.ai chats or Project files; protect personal data | APPROVED |
 | D-018 | 2026-09-30 | Workflow: PM chat writes short briefs → one NEW Claude Code session per task (role line + brief) → handoff back to PM. Claude Code commits + pushes after Ari's OK (routine in CLAUDE.md). Web role chats = optional tutors | Less copy-paste; repo files carry context | APPROVED |
@@ -396,22 +396,22 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | D-038 | 2026-10-06 | Sanity check in 2.4: retrain with generator variation OFF → ML must ≈ B1. If ML beats B1 by much more than the injected variation explains, something leaks | Guards RISK-03 | APPROVED (PM) |
 | D-039 | 2026-10-06 | Route source of truth: if destination_id is set → service_records.route = destinations.route_category (backend 4.2 sets it, user can't override); if only destination_raw → oil changer picks route manually. Keep the route column | 1.1b handoff: the two could disagree | APPROVED (PM) |
 | D-040 | 2026-10-06 | Destinations get a Mongolian label column name_mn (UI shows Mongolian; English name stays as key). Added in migration 002 with Ari's values. Mine-site rows also via 002. Migrations = numbered plain SQL up/down until 4.1 decides on Alembic | Oil changer UI is Mongolian | APPROVED (PM) |
-| D-041 | 2026-10-06 | Migrations stay numbered plain SQL up/down for the capstone (no Alembic). Before the 2nd DB (Supabase, 6.3): add schema_migrations(version, applied_at) + small script applying missing *.up.sql in order in one transaction. Alembic = post-capstone option (baseline + wrap SQL). Role doc "Alembic" line superseded. Config stays in src/api/config.py (API-only) | 4.1 handoff: schema uses SQL function, CHECKs, seeds; no ORM models; 16 tests run .sql directly | APPROVED (PM) |
+| D-041 | 2026-10-06 | Migrations stay numbered plain SQL up/down for the capstone (no Alembic). Before the 2nd DB (Supabase, 6.3): add schema_migrations(version, applied_at) + small script applying missing *.up.sql in order in one transaction. Alembic = post-capstone option (baseline + wrap SQL). Role doc "Alembic" line superseded. Config stays in backend/api/config.py (API-only) | 4.1 handoff: schema uses SQL function, CHECKs, seeds; no ORM models; 16 tests run .sql directly | APPROVED (PM) |
 | D-042 | 2026-10-06 | 4.2 API rules accepted: lookup returns a list (phone can match several trucks), unknown → 200 + []; 8-digit (+976 optional) = phone, else plate; POST /services needs exactly one of destination_id/destination_raw; destination_id + different route → 422; new vehicle needs company_name; fleet_no needs company_name; service_date default = today UB (UTC+8), future → 422; usual_liters = mode, tie → most recent; "today" computed in API (UB), not DB CURRENT_DATE. Exact contract = docs/api_contract.md (source of truth; §8 is summary) | 4.2 handoff | APPROVED (PM) |
 | D-043 | 2026-10-06 | 4.2b matching rules: done in Python (casefold), not SQL (Cyrillic locale differs on Supabase). Company key = case-insensitive, spaces collapsed. Duplicate = same vehicle + same calendar date → 409 {code: duplicate_service}; ?force=true overrides. No DB constraint (rare race accepted). Destinations ordered by id. Fleet_no dash-insensitive + POST matching → 4.4 | 4.2b handoff | APPROVED (PM) |
 | D-044 | 2026-10-06 | Plate rules (3.4): clean spaces/hyphens/dots + case → 12 Latin look-alikes + U→У → O↔0 by position (7 chars only) → format = 4 digits + 3 of 21 letters SEEN in 183 labels (АБВГДЕКМНОПРСТУХЦЧЭҮӨ) → confidence ≥ 0.6 (inclusive) else needs_manual. Unseen letter → manual input; add letters as photos_new grows | 3.4 handoff; 183/183 labels pass | APPROVED (PM) |
-| D-045 | 2026-10-10 | A1–A4 replaced: Ari has no per-destination numbers (real trips vary too much). Generator uses RANGES in configs/generator.yaml, all [ESTIMATE]: whole-day avg speed 90–110 km/h (Ari: trucks drive 100+ most of the time), 8–11 driving h/day, 0–5 days waiting per trip, equal destination mix. Driving days = km ÷ (speed × hours). Realism checked against real days-between-visits of repeat trucks (1.4b), gap reported, not tuned yet | Unblock critical path; honest uncertainty | APPROVED by Ari |
+| D-045 | 2026-10-10 | A1–A4 replaced: Ari has no per-destination numbers (real trips vary too much). Generator uses RANGES in ml/configs/generator.yaml, all [ESTIMATE]: whole-day avg speed 90–110 km/h (Ari: trucks drive 100+ most of the time), 8–11 driving h/day, 0–5 days waiting per trip, equal destination mix. Driving days = km ÷ (speed × hours). Realism checked against real days-between-visits of repeat trucks (1.4b), gap reported, not tuned yet | Unblock critical path; honest uncertainty | APPROVED by Ari |
 | D-046 | 2026-10-10 | 1.4b: Messenger photos have no EXIF/filename date (known since 1.4a), so dates must come from the Messenger chat. Claude Code builds a fill-in CSV (photo file → date column, repeat trucks only, ~35 trucks); Ari fills dates from the chat; script then computes days between visits (hashed vehicle key + days only). Missing dates counted, not guessed | Smallest manual effort | APPROVED (PM) |
 | D-047 | 2026-10-10 | 1.3 generator accepted: road trucks only; 5 OSRM destinations (MN–China + MN–Russia), equal mix; speed/hours drawn once per vehicle, waiting per trip; on-time = U(15k,20k) km, late = 20k + Exp(10) days, >60 → never; per-vehicle lateness ~Beta; records after end_date censored. ub_city / mixed / mine_site NOT generated → model covers MN–China/MN–Russia only; other routes fall back to B0 (fixed interval) in the app, stated on slides. Weak destination signal (medians 51–64 days) = honest finding: waiting + truck's own pace matter more than distance | 1.3 handoff | APPROVED (PM) |
 | D-048 | 2026-10-10 | 1.4 cleaning accepted: reuses plates/phone normalizers; missing values kept empty (never impute phones); destination alias → transliteration → fuzzy ≥ 0.8; duplicate = same plate + date (D-043), keep most complete; odometer plausibility ≤ 1,500 km/day [ESTIMATE], ×10/÷10 repair only if ≥5× off. Slide wording must say the 100% scores are on our OWN injected noise — real data will be harder | 1.4 handoff | APPROVED (PM) |
 | D-049 | 2026-10-10 | Baselines: official B1 uses 17,500 km (expected ACTUAL behavior, D-030) — we predict when the truck really returns; 15,000 km shown as sensitivity. B0 = median train interval. Reminder hit window 3–7 days early (default until Ari decides, D-036); buffer tuned on validation only | Fair baseline; 2.1–2.3a handoff | APPROVED (PM) |
 | D-050 | 2026-10-10 | If ML ≈ B0 on synthetic data: do NOT inflate generator variation to make ML win. Only calibrate generator to REAL repeat-truck intervals (1.4b): if real trucks are consistent per vehicle, raise per-vehicle variation to match real spread — documented before/after. Otherwise report "ML ≈ baseline on synthetic; value grows with real history" honestly | Integrity; RISK-03 | APPROVED (PM) |
 | D-051 | 2026-10-10 | Serving model = Ridge (not XGBoost): validation MAE tie (12.4 vs 12.5, within noise) → simplest wins; Ridge has best test MAE (11.9), no OpenMP/torch clash, tiny, explainable. XGBoost + RF stay in the comparison and SHAP. Reminder: "useful" window widened to 1–14 days early (PROPOSED, Ari to confirm) — 3–7 is narrower than the ±12-day error of any method; applied to ALL methods equally; buffer objective = maximize useful rate, ties → fewer late (late worse, D-036) | 2.3b handoff | APPROVED (PM); window APPROVED by Ari Oct 12 (D-054) |
-| D-052 | 2026-10-10 | Two devices: Mac = ML/backend/data on `main`; iMac (separate Claude account) = Streamlit frontend on branch `ui`, merged to main by GitHub PR after PM accepts. iMac owns only src/ui/, tests/test_ui*, docs/ui_*, requirements-ui.txt; never edits PROJECT_STATE/CLAUDE.md/requirements.txt. UI talks to backend only via docs/api_contract.md. One PM chat for both. Context file: docs/IMAC_BRIEFING.md. Private data copied by hand (AirDrop/USB), never via git | Ari works on 2 Macs | APPROVED by Ari |
+| D-052 | 2026-10-10 | Two devices: Mac = ML/backend/data on `main`; iMac (separate Claude account) = Streamlit frontend on branch `ui`, merged to main by GitHub PR after PM accepts. iMac owns only frontend/, tests/test_ui*, docs/ui_*, frontend/requirements.txt; never edits PROJECT_STATE/CLAUDE.md/requirements.txt. UI talks to backend only via docs/api_contract.md. One PM chat for both. Context file: docs/archive/IMAC_BRIEFING.md. Private data copied by hand (AirDrop/USB), never via git | Ari works on 2 Macs | APPROVED by Ari |
 | D-053 | 2026-10-12 | Branch fix: remote `origin/UI` (capital U, 0 own commits) is deleted; frontend branch is lowercase `ui`, created from current main. Reason: macOS file system is case-insensitive → `UI` and `ui` refs can collide | Status check Oct 12 | APPROVED (PM) |
 | D-054 | 2026-10-12 | D-051 reminder "useful" window = 1–14 days before actual due date, applied to all methods equally | Ari confirmed | APPROVED by Ari |
 | D-055 | 2026-10-12 | Re-plan §3 v2.3: Oct 14 cut checkpoint, Oct 16 feature freeze. Commit rule: tests + commit + push before every handoff (2.4 found uncommitted; 1.2a draft was lost before) | 8 days left | APPROVED (PM) |
-| D-056 | 2026-10-12 | Frontend stays in src/ui/ (IMAC_BRIEFING, D-052); empty frontend/ folder (Next.js placeholder) removed or ignored. §8 tree updated | Repo matches plan | APPROVED (PM) |
+| D-056 | 2026-10-12 | Frontend stays in frontend/ (IMAC_BRIEFING, D-052); empty frontend/ folder (Next.js placeholder) removed or ignored. §8 tree updated | Repo matches plan | APPROVED (PM) |
 | D-057 | 2026-10-12 | 2.4 accepted: Ridge = serving model (models/next_change_model.joblib, buffer 9 days, retuned in 2.4b); shap==0.51.0 (0.52+ needs Py ≥3.12, D-020); status truth = actual next visit, checked every 7 days until +14 [ESTIMATE]; "B1 refit" (a·B1+b on train) added as fair route-formula reference; example truck shown anonymously | 2.4 handoff | APPROVED (PM) |
 | D-058 | 2026-10-12 | n_prior_visits removed from features → has_history (0/1). Reason: top SHAP feature is a split-cutoff censoring artifact (r +0.68 with service date, r 0.04 with true truck pace); in real use it would wrongly shorten predictions for loyal trucks. Target censoring near the cutoff stays as a stated limitation (affects all methods) | 2.4 handoff | APPROVED (PM) |
 | D-059 | 2026-10-12 | D-038: Ridge beats B1 refit by +0.43 d (CI +0.18..+0.71) with variation OFF; tolerance 0.5 [ESTIMATE] is NOT changed. Gap explained by season + destination averages + n_prior_visits, no leak found. Rerun after 2.4b; whatever the result, it is reported as-is on slide 6 | Integrity (D-050) | APPROVED (PM) |
@@ -421,10 +421,10 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | D-063 | 2026-10-12 | Cut #4 applied: 1.4b + 2.5 cut — repeat-truck photo dates cannot be recovered from Messenger. No real-interval test before defense. Slides: "model trained and tested on synthetic data; ML ≈ B0; real validation starts once the system records dated services (date is automatic in the app)". Real data still used: 183 real photos (detector + OCR), 338-truck Excel registry (messy-data profiling, R1) | Ari Oct 12 | APPROVED (PM + Ari) |
 | D-064 | 2026-10-12 | Hosting decision (A/B, provider) parked until 6.3 at Ari's request; PM raises it then. ROI (6.5) built as a scenario from D-031 return estimates (50% on time / 40% late / 10% never) + Ari's typical price/margin per oil change, all labelled [ESTIMATE] — no historical data exists | Ari Oct 12 | APPROVED by Ari |
 | D-065 | 2026-10-12 | 4.3 accepted: recognizer = custom char CNN (70.4% exact vs EasyOCR 33.3%, 1.2 MB vs 98 MB) → R6 answered (custom CNN beats transfer OCR on our data). Detector + CNN served as ONNX on CPU (no torch). Fallback order: route not MN–CN/MN–RU → b0; destination_raw only → b0 (also on first visit); no destination → b0; first visit → b1; else ridge; min 1 day. model_version = name + 8 hex of SHA-256. status/days_left use the predicted date WITHOUT buffer; buffer only decides the reminder send date (4.4). API starts without model files (prediction null, model endpoints 503). Photos not stored. Confidence threshold 0.6 stays (tuning on test = leak); 2/3 of photos go to manual confirm, 0 wrong auto-fills → slide: "never fills a wrong plate" | 4.3 handoff | APPROVED (PM) |
-| D-066 | 2026-10-12 | Reminders (D-010 accepted): app generates the Mongolian message (plate, last change date, oil used, Geo-Expert contact from config) + "mark sent" + copy/share button; no SMS gateway (Later). Send date = predicted_date − per-method buffer (ridge 7, b0 12, b1 1 days; from docs/ml_evaluation.md). One reminder per (vehicle, latest service); marking sent twice is idempotent. Recipient = phone on the latest service record (D-004) | Plan 4.4 | APPROVED (PM) |
+| D-066 | 2026-10-12 | Reminders (D-010 accepted): app generates the Mongolian message (plate, last change date, oil used, Geo-Expert contact from config) + "mark sent" + copy/share button; no SMS gateway (Later). Send date = predicted_date − per-method buffer (ridge 7, b0 12, b1 1 days; from docs/reports/ml_evaluation.md). One reminder per (vehicle, latest service); marking sent twice is idempotent. Recipient = phone on the latest service record (D-004) | Plan 4.4 | APPROVED (PM) |
 | D-067 | 2026-10-12 | Server sizing input (for 6.3, decision still parked D-064): API uses ~190–310 MB RAM, image 1.05 GB unpacked; with Postgres + Streamlit a 2 GB server is likely enough — confirm in 6.3 after UI is measured | 4.3 metrics | NOTED |
 | D-068 | 2026-10-12 | 4.4 accepted: reminder id = vehicle's newest service id (UNIQUE service_id; newer service → 409 not_latest_service); new table reminders_sent (old reminders/predictions tables untouched); B0/B1 buffers tuned on train validation in export_serving; segments in API from served prediction (SQL function = fallback); due list = send_on ≤ as_of and not sent, no age limit — at_risk trucks STAY on the list and the UI (5.4) shows them in a separate "Алдагдах эрсдэлтэй" group (no backend change); contact = env GEO_EXPERT_NAME / GEO_EXPERT_PHONE (real number only in .env, never committed). SMS length (UCS-2, ~2 SMS) irrelevant until a gateway exists (Later) | 4.4 handoff | APPROVED (PM); message wording PENDING Ari |
-| D-069 | 2026-10-12 | Migration order: 003 applied before 002 → the D-041 apply script (6.3) must apply EVERY missing version from schema_migrations, not only versions above the max. Deploy runbook must run `python -m src.ml.export_serving` and mount ./models (else prediction 503) | 4.4 handoff | APPROVED (PM) |
+| D-069 | 2026-10-12 | Migration order: 003 applied before 002 → the D-041 apply script (6.3) must apply EVERY missing version from schema_migrations, not only versions above the max. Deploy runbook must run `python -m ml.training.export_serving` and mount ./models (else prediction 503) | 4.4 handoff | APPROVED (PM) |
 | D-070 | 2026-10-12 | 5.1–5.3 accepted. Corrections for T2: POST /plates/recognize multipart field is "file" (not "image", contract v0.4); prediction shape = contract v0.4/v0.5 (method, fallback_reason, model_version, predicted_date, days_left, status) — read the contract, don't assume. service_date never sent by UI (API default = today UB). Photo never uploaded except to recognize, never stored. Segment labels: Ari to choose (short: Шинэ / Давтан / Байнгын / Эрсдэлтэй) | 5.1–5.3 handoff | APPROVED (PM); labels PENDING Ari |
 | D-071 | 2026-10-12 | 1.1c + 4.5 accepted: name_mn nullable + unique; UI shows name when name_mn empty; seed dates placed with the served Predictor (seed and API agree); seed refuses a non-empty DB; 2 at-risk trucks pre-marked sent; demo oil grades/liters are placeholders. Demo goes stale daily → the CLOUD DB is seeded with --as-of 2026-10-20 (defense day) so no re-seed is needed on the day; local dev re-seeds as needed. Live demo path: 1001 УБА (loyal) → 1002 УБЕ (overdue + reminder) → 1003 УНА (first visit, B1) → phone 0000 0009 (2 trucks) | 1.1c + 4.5 handoff | APPROVED (PM) |
 | D-072 | 2026-10-12 | 5.3b accepted: recognize runs automatically when a photo is taken (no extra button); clear read → immediate lookup, needs_manual → never auto-lookup; model_version hidden from the oil changer; method notes ridge «Загварын таамаглал» / b1 «Маршрутын тооцоо» / b0 «Дундаж хугацаа». iMac model files rebuilt from synthetic data only (seed 42, reports byte-identical). PR ui → main after T5 | 5.3b handoff | APPROVED (PM); wording PENDING Ari proofread |
@@ -484,7 +484,7 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 | RISK-06 | Personal data (driver names, phones) leaked in repo/demo | Med | High | Never commit real data; seed demo DB with synthetic people; `.gitignore` data folders |
 | RISK-07 | Live demo fails (network, cloud cold start) | Med | High | Warm up URL before defense; backup video; demo on known-good plate photos |
 | RISK-09 | Licensing: Ultralytics YOLO is AGPL-3.0; pre-label weights license unstated. Fine for capstone; Geo-Expert production use may need Ultralytics commercial license or a permissive alternative | Med | Med | Decide after defense; document in model card |
-| RISK-11 | Detector baseline comparison biased: GT boxes started as oim pre-labels → oim mAP50-95/IoU inflated (0.97/0.997). Compare on precision/false boxes, state on slide | — | Low | Stated in docs/cv_detection_results.md |
+| RISK-11 | Detector baseline comparison biased: GT boxes started as oim pre-labels → oim mAP50-95/IoU inflated (0.97/0.997). Compare on precision/false boxes, state on slide | — | Low | Stated in docs/reports/cv_detection_results.md |
 | RISK-10 | No real prediction test set (D-063) | HIT | Med | Report honestly; synthetic holdout = main metric; real validation = post-defense from app-recorded dates |
 | RISK-13 | ML may not beat B0: synthetic history features weak (|r| ≤ 0.16), noise large vs per-vehicle signal | High | HIT (2.3b: ML ≈ B0) | D-050: calibrate to real 1.4b intervals (Ari dates = now critical); honest reporting; buffer tuning improves business metric |
 | RISK-12 | Critical path blocked on Ari inputs A1–A4 | — | HIT | Resolved by D-045 (ranges). ML starts ~Oct 11 → 9 days left; cut list active if 2.x slips past Oct 14 |
@@ -505,20 +505,26 @@ All tasks run on the Mac, branch main (D-080). One Claude Code session per task.
 **Repo structure**
 ```
 oil-change-predictor/
-├── data/            # raw/ interim/ processed/ synthetic/  (git-ignored except samples)
-├── src/
-│   ├── common/      # features.py (shared train+serve), config.py, plates.py (normalization)
-│   ├── data/        # generator.py, cleaning.py, external_api.py
-│   ├── ml/          # train.py, evaluate.py, explain.py
-│   ├── cv/          # detect.py, recognize.py, cnn_char.py
-│   ├── api/         # main.py, routers/, db.py, models.py, schemas.py
-│   └── ui/          # Streamlit app (iMac, branch ui)
-├── notebooks/       # EDA, experiments (numbered)
-├── models/          # artifacts (git-ignored; versioned by name)
-├── tests/
-├── docs/            # PROJECT_STATE.md, data_dictionary.md, synthetic_rules.md, model_card.md
-├── Dockerfile(s), docker-compose.yml, requirements.txt
-└── .github/workflows/ci.yml
+├── backend/
+│   ├── api/         # FastAPI: main.py, routers/, messenger/, schemas.py, pace.py
+│   ├── artlab/      # Artlab payment sync (read-only client)
+│   ├── common/      # features.py (shared train + serve), plates.py (normalization)
+│   ├── database/    # schema.sql, migrations/, migrate.py, seed_demo.py, wipe_demo.py
+│   ├── tools/       # one-off operator commands
+│   └── Dockerfile, requirements.txt
+├── frontend/        # Streamlit UI: app.py, views/, Dockerfile, requirements.txt
+├── ml/
+│   ├── data_prep/   # synthetic generator, cleaning, visit dates
+│   ├── training/    # baselines, train, tune, evaluate, explain
+│   ├── vision/      # YOLO plate detection + character recognition
+│   ├── configs/     # YAML settings
+│   ├── tools/       # latency benchmark, slide figures
+│   └── labeling/, notebooks/
+├── deploy/          # Caddyfile, systemd/, scripts/ (backup, restore, wipe)
+├── docs/            # main docs; guides/, reports/ (results + figures), archive/
+└── tests/
+
+data/ and models/ exist on each machine but are git-ignored (real records, trained models).
 ```
 
 **API contract v0.2 — exact fields in `docs/api_contract.md` (source of truth); summary below**

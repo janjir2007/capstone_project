@@ -1,8 +1,8 @@
-"""Tests for scripts/backup.sh and the systemd timer (task 8.2).
+"""Tests for deploy/scripts/backup.sh and the systemd timer (task 8.2).
 
 backup.sh runs for real, with a FAKE `docker` first on PATH that prints a tiny dump (or fails),
 so no container or database is needed. The real pg_dump + restore is checked by
-scripts/restore_test.sh (docs/deploy.md §12).
+deploy/scripts/restore_test.sh (docs/deploy.md §12).
 """
 
 import gzip
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKUP = ROOT / "scripts" / "backup.sh"
+BACKUP = ROOT / "deploy" / "scripts" / "backup.sh"
 DAY = 24 * 3600
 
 FAKE_DOCKER = """#!/bin/sh
@@ -88,7 +88,7 @@ def test_failed_or_incomplete_dump_keeps_nothing_and_deletes_nothing(tmp_path: P
 
 def test_scripts_are_executable() -> None:
     for name in ("backup.sh", "restore_test.sh", "wipe_demo.sh"):
-        assert os.access(ROOT / "scripts" / name, os.X_OK), name
+        assert os.access(ROOT / "deploy" / "scripts" / name, os.X_OK), name
 
 
 def test_timer_runs_daily_at_3_ulaanbaatar_and_catches_up() -> None:
@@ -96,5 +96,5 @@ def test_timer_runs_daily_at_3_ulaanbaatar_and_catches_up() -> None:
     service = (ROOT / "deploy" / "systemd" / "ocp-backup.service").read_text()
     assert "OnCalendar=*-*-* 03:00:00 Asia/Ulaanbaatar" in timer
     assert "Persistent=true" in timer and "WantedBy=timers.target" in timer
-    assert "ExecStart=/root/oil-change-predictor/scripts/backup.sh" in service
+    assert "ExecStart=/root/oil-change-predictor/deploy/scripts/backup.sh" in service
     assert "Environment=KEEP_DAYS=14" in service and "Type=oneshot" in service

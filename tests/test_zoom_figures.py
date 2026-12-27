@@ -1,4 +1,4 @@
-"""Tests for scripts/zoom_figures.py (task 7.1e): the parts that need no running API or browser."""
+"""Tests for ml/tools/zoom_figures.py (task 7.1e): the parts that need no running API or browser."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import matplotlib
 import numpy as np
 import pytest
 
-from scripts import zoom_figures as zf
+from ml.tools import zoom_figures as zf
 
 MODELS = Path(__file__).resolve().parent.parent / "models"
 FONT_MISSING = not Path(zf.FONT).exists()
@@ -80,15 +80,15 @@ def test_y4m_header_and_frames(tmp_path: Path) -> None:
 
 
 # pytest reports the skipif closest to the function first: models is the reason CI must see when both
-# are missing (allowed in scripts/ci_check_pytest.py). Only the macOS font gives the photo the detector
+# are missing (allowed in tests/ci_check_pytest.py). Only the macOS font gives the photo the detector
 # was tuned on, so no DejaVu fallback here.
 @pytest.mark.skipif(FONT_MISSING, reason=f"macOS font missing: {zf.FONT} (demo photo is tuned on it)")
 @pytest.mark.skipif(MODELS_MISSING, reason="needs models/ (git-ignored): plate_ocr/char_cnn.onnx")
 def test_demo_photo_read_and_per_char_matches_reader() -> None:
     """The synthetic photo is read as 1001УБА, and per_char gives the same text + product as predict_chars."""
-    from src.cv.char_segment import segment
-    from src.cv.ocr_data import padded_crop
-    from src.cv.plate_reader import PlateRecognizer
+    from ml.vision.char_segment import segment
+    from ml.vision.ocr_data import padded_crop
+    from ml.vision.plate_reader import PlateRecognizer
 
     rec = PlateRecognizer(MODELS)
     rgb = np.asarray(zf.render_demo_photo())

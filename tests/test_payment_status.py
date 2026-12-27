@@ -1,7 +1,7 @@
-"""Task 9.16b: the manual payment rule (src/api/payments.py manual_status / manual_payment), the
+"""Task 9.16b: the manual payment rule (backend/api/payments.py manual_status / manual_payment), the
 PAYMENT_DUE_HOURS setting and the price fields of the request bodies. No database needed.
 
-Examples = docs/plans/9.16b_plan.md §2.2 (UB = Ulaanbaatar, UTC+8, no daylight saving).
+Examples = docs/archive/plans/9.16b_plan.md §2.2 (UB = Ulaanbaatar, UTC+8, no daylight saving).
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from src.api.config import DEFAULT_PAYMENT_DUE_HOURS, ConfigError, payment_due_hours
-from src.api.payments import manual_payment, manual_status
-from src.api.schemas import PaymentIn, PriceIn, ServiceCreate
+from backend.api.config import DEFAULT_PAYMENT_DUE_HOURS, ConfigError, payment_due_hours
+from backend.api.payments import manual_payment, manual_status
+from backend.api.schemas import PaymentIn, PriceIn, ServiceCreate
 from tests.test_api_data import service_body
 
 UB = timezone(timedelta(hours=8))
@@ -129,7 +129,7 @@ def test_bad_due_hours_stops_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
 
-    from src.api.main import create_app
+    from backend.api.main import create_app
     monkeypatch.setenv("PAYMENT_DUE_HOURS", "zero")
     app = create_app(engine=create_engine("sqlite://", poolclass=StaticPool))
     with pytest.raises(ConfigError, match="PAYMENT_DUE_HOURS"):

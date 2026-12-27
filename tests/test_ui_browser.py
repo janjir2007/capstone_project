@@ -1,12 +1,12 @@
 """OPT-IN real-browser check of the UI at phone width (~390 px) + screenshots.
 
 Skipped unless UI_BROWSER=1 (needs Playwright, a running API and Chrome), so the
-normal `pytest` run and CI are unchanged. It starts Streamlit itself from src/ui/
+normal `pytest` run and CI are unchanged. It starts Streamlit itself from frontend/
 (theme loads), opens every screen in a 390×844 phone viewport, checks there is no
 sideways scroll, and saves screenshots for the slides.
 
 Run (repo root, API up on :8000, e.g. `docker compose up -d`):
-    pip install playwright==1.55.0          # dev tool only, not in requirements-ui.txt
+    pip install playwright==1.55.0          # dev tool only, not in frontend/requirements.txt
     playwright install chromium             # once: Playwright's own browser (~82 MB)
     UI_BROWSER=1 pytest -v tests/test_ui_browser.py
 Options (env):
@@ -30,7 +30,7 @@ if os.environ.get("UI_BROWSER") != "1":
     pytest.skip("opt-in: set UI_BROWSER=1 (see module docstring)", allow_module_level=True)
 playwright = pytest.importorskip("playwright.sync_api")
 
-UI_DIR = Path(__file__).resolve().parent.parent / "src" / "ui"
+UI_DIR = Path(__file__).resolve().parent.parent / "frontend"
 API_URL = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")
 PHONE = {"width": 390, "height": 844}
 # path -> text that proves the screen rendered
@@ -64,7 +64,7 @@ def _wait_ok(url: str, seconds: float) -> bool:
 
 @pytest.fixture(scope="module")
 def ui_url():
-    """Streamlit started from src/ui/ on a free port, login off, pointing at API_URL."""
+    """Streamlit started from frontend/ on a free port, login off, pointing at API_URL."""
     if not _wait_ok(f"{API_URL}/health", 3):
         pytest.skip(f"API not reachable at {API_URL}")
     port = _free_port()
@@ -121,7 +121,7 @@ def test_screen_fits_phone(ui_url, phone_page, shot_dir, path) -> None:
 
 
 def test_theme_loaded(ui_url, phone_page) -> None:
-    """Started from src/ui/ -> .streamlit/config.toml applies (background #F6F7F9)."""
+    """Started from frontend/ -> .streamlit/config.toml applies (background #F6F7F9)."""
     phone_page.goto(ui_url + "/")
     phone_page.wait_for_selector("text=Сайн байна уу", timeout=20000)
     bg = phone_page.evaluate("getComputedStyle(document.querySelector('.stApp')).backgroundColor")

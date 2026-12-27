@@ -10,5 +10,5 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/root/oil-change-predictor
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T api python -m src.api.messenger.cleanup
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T api python -m backend.api.messenger.cleanup
 TimeoutStartSec=5min

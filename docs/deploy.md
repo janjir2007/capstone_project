@@ -82,7 +82,7 @@ serving numbers (D-069; needs the synthetic data that only exists on the Mac):
 
 ```bash
 cd ~/Downloads/Capstone/oil-change-predictor
-.venv/bin/python -m src.ml.export_serving       # writes models/serving_params.json
+.venv/bin/python -m ml.training.export_serving       # writes models/serving_params.json
 ```
 
 Then copy exactly the 5 files the API loads (nothing else; no `.pt`, no training output).
@@ -108,19 +108,19 @@ On the server, check: `ls -R models` shows those 5 files.
 
 ```bash
 dc build                                                   # ~3–5 min the first time
-dc run --rm api python -m scripts.migrate                  # starts db; applies 001, 002, 003, 004
-dc run --rm api python -m scripts.migrate                  # again: "nothing to apply" (idempotent)
-dc run --rm api python -m src.data.seed_demo --as-of 2026-10-20   # demo DB for defense day (D-071)
+dc run --rm api python -m backend.database.migrate                  # starts db; applies 001, 002, 003, 004
+dc run --rm api python -m backend.database.migrate                  # again: "nothing to apply" (idempotent)
+dc run --rm api python -m backend.database.seed_demo --as-of 2026-10-20   # demo DB for defense day (D-071)
 dc up -d
 dc ps                                                      # api, db, ui "healthy"; caddy "Up"
 ```
 
 - `migrate` works on a fresh volume: the db container runs `schema.sql` once, then the script
-  applies every missing `src/data/migrations/*.up.sql` in order, each in its own transaction, and
+  applies every missing `backend/database/migrations/*.up.sql` in order, each in its own transaction, and
   records it in `schema_migrations` (D-041, D-069).
 - `seed_demo` refuses a database that already has data (never mixes with real records). It prints
   40 trucks, 105 services, segments new 8 / returning 11 / loyal 17 / at risk 4, 8 due reminders
-  (as of 2026-10-20; same as docs/demo_data.md).
+  (as of 2026-10-20; same as docs/guides/demo_data.md).
 
 ## 5. Check
 
@@ -152,8 +152,8 @@ UI_PASSWORD=demo-pass
 AUTH_SECRET=local-test-secret-0123456789
 EOF
 alias dcl='docker compose -f docker-compose.prod.yml --env-file /tmp/prod-local.env'
-dcl build && dcl run --rm api python -m scripts.migrate \
-  && dcl run --rm api python -m src.data.seed_demo --as-of 2026-10-20 && dcl up -d
+dcl build && dcl run --rm api python -m backend.database.migrate \
+  && dcl run --rm api python -m backend.database.seed_demo --as-of 2026-10-20 && dcl up -d
 curl -k https://localhost/health        # -k: Caddy's local certificate is not trusted by curl
 open https://localhost                  # Chrome warns once ("Advanced → Proceed")
 STACK_AUTH=1 STACK_PASSWORD=demo-pass .venv/bin/pytest -v tests/test_stack_auth.py   # login via Caddy (§13)
@@ -164,13 +164,13 @@ dcl down -v                             # remove everything (incl. the test data
 
 | Task | Command |
 |---|---|
-| Update code | `git pull && dc build && dc run --rm api python -m scripts.migrate && dc up -d` |
+| Update code | `git pull && dc build && dc run --rm api python -m backend.database.migrate && dc up -d` |
 | Logs | `dc logs -f api` (or `ui`, `caddy`, `db`) |
 | Restart | `dc restart` (data stays in the `pgdata` volume) |
-| Backup DB | automatic daily 03:00 (§12); now: `scripts/backup.sh` → `/root/backups/` |
+| Backup DB | automatic daily 03:00 (§12); now: `deploy/scripts/backup.sh` → `/root/backups/` |
 | Re-seed demo | `dc down && docker volume rm ocp-prod_pgdata && dc up -d db` → §4 migrate + seed → `dc up -d`. **Deletes all data** — demo only, never once real records exist |
-| Remove demo data before real use | `scripts/wipe_demo.sh` (§12: backup first, typed confirmation) |
-| Existing DB from before the runner | `dc run --rm api python -m scripts.migrate --mark-applied 001 002 003` then migrate |
+| Remove demo data before real use | `deploy/scripts/wipe_demo.sh` (§12: backup first, typed confirmation) |
+| Existing DB from before the runner | `dc run --rm api python -m backend.database.migrate --mark-applied 001 002 003` then migrate |
 
 Never `dc down -v` on the server without a backup: `-v` also deletes the certificates volume
 (Let's Encrypt allows only a few new certificates per name per week).
@@ -195,8 +195,8 @@ Never `dc down -v` on the server without a backup: `-v` also deletes the certifi
 ## 9. Managed Postgres instead of the `db` container (option, not used now)
 
 Set `DATABASE_URL` for the `api` service and remove `db` from the file. There is no init script
-there, so run `schema.sql` once by hand (`psql "$DATABASE_URL" -f src/data/schema.sql`), then
-`python -m scripts.migrate` as above.
+there, so run `schema.sql` once by hand (`psql "$DATABASE_URL" -f backend/database/schema.sql`), then
+`python -m backend.database.migrate` as above.
 
 ## 10. Results on the deployed server (tasks 6.3 + 6.4, 2026-10-19)
 
@@ -205,7 +205,7 @@ Let's Encrypt for `168.144.143.203.sslip.io`, valid to 2027-01-17 (Caddy renews 
 to `https://`; only `/health` reaches the API (other paths get the Streamlit page); ports 5432, 8000,
 8501 closed from outside. Build 3 min 36 s; images api 1.14 GB, ui 805 MB; disk 7.4 GB used of 48 GB.
 
-**6.4 latency** (raw numbers: `docs/latency_6_4.json`). Two **separate** measurements, one client,
+**6.4 latency** (raw numbers: `docs/reports/latency_6_4.json`). Two **separate** measurements, one client,
 sequential calls, 10 warm-up calls then 200 timed calls each, all HTTP 200:
 
 | Measurement | Where it runs | P50 | P95 | P99 | Max |
@@ -216,7 +216,7 @@ sequential calls, 10 warm-up calls then 200 timed calls each, all HTTP 200:
 | **B.** `GET /health` over HTTPS (new TCP + TLS connection per call) | Ari's Mac in Ulaanbaatar (home Wi-Fi) → internet → Caddy (Singapore) → api → db | 326 ms | 409 ms | **463 ms** | 1,629 ms |
 
 How to read it:
-- A = speed of the API itself. Same script as task 7.1c (`scripts/latency_bench.py`), run once in a
+- A = speed of the API itself. Same script as task 7.1c (`ml/tools/latency_bench.py`), run once in a
   throw-away container from the api image; the server has **1 vCPU**, shared by the benchmark and the
   API, so A is ~8× the Mac numbers (7.1c: recognize P99 84 ms, prediction P99 12 ms) and slightly
   pessimistic. Real plate photos add the char-CNN time (not measured here).
@@ -229,9 +229,9 @@ How to read it:
 
 Re-run A (on the server; the script is not in the image, `git` is not either):
 ```bash
-mkdir -p /root/bench && chmod 777 /root/bench        # then scp scripts/latency_bench.py there from the Mac
-dc run --rm --no-deps -T -v /root/bench/latency_bench.py:/app/scripts/latency_bench.py:ro -v /root/bench:/bench \
-  api python -c "import scripts.latency_bench as b; b.git_head=lambda:'<commit>'; \
+mkdir -p /root/bench && chmod 777 /root/bench        # then scp ml/tools/latency_bench.py there from the Mac
+dc run --rm --no-deps -T -v /root/bench/latency_bench.py:/app/ml/tools/latency_bench.py:ro -v /root/bench:/bench \
+  api python -c "import ml.tools.latency_bench as b; b.git_head=lambda:'<commit>'; \
   raise SystemExit(b.main(['--url','http://api:8000','--out','/bench/latency_6_4_server.json']))"
 ```
 
@@ -282,7 +282,7 @@ phones that already followed it.
 
 ## 12. Backups, restore test, removing the demo data (task 8.2)
 
-**What runs:** `scripts/backup.sh` = `pg_dump` inside the `db` container → gzip →
+**What runs:** `deploy/scripts/backup.sh` = `pg_dump` inside the `db` container → gzip →
 `/root/backups/oil_change_<YYYY-MM-DD_HHMMSS>.sql.gz` (Ulaanbaatar time in the name, mode 600:
 the file holds driver names and phones). A backup only counts if the gzip is intact and the dump
 reached its last line; then files older than **14 days** are deleted (only `oil_change_*.sql.gz`).
@@ -308,7 +308,7 @@ throw-away database in the `db` container, compares every table's row count with
 the dump, then drops it. The live database is only read.
 
 ```bash
-scripts/restore_test.sh                           # newest backup; or: scripts/restore_test.sh <file>
+deploy/scripts/restore_test.sh                           # newest backup; or: deploy/scripts/restore_test.sh <file>
 #   table  in_dump  restored  live_now  result  … then "restore_test: OK, 8 tables …" (exit 0)
 ```
 
@@ -318,14 +318,14 @@ scripts/restore_test.sh                           # newest backup; or: scripts/r
 dc stop api ui
 dc exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 gunzip -c /root/backups/<file>.sql.gz | dc exec -T db sh -c 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-dc run --rm api python -m scripts.migrate         # "nothing to apply" if the backup was current
+dc run --rm api python -m backend.database.migrate         # "nothing to apply" if the backup was current
 dc start api ui
 ```
 
 **Remove the demo data** before real customers (once):
 
 ```bash
-scripts/wipe_demo.sh
+deploy/scripts/wipe_demo.sh
 #   1) runs backup.sh (stops if it fails)  2) lists what is emptied / kept  3) asks you to type
 #   WIPE oil_change   -> anything else deletes nothing
 ```
@@ -335,7 +335,7 @@ them (found from the foreign keys: today predictions and reminders); ids restart
 destinations and schema_migrations (the script stops if either would be touched). One
 transaction: all or nothing. Undo = "Real restore" above with the backup it names.
 
-### Off-server copy to OneDrive (task 8.2c, plan `docs/plans/8.2c_plan.md`)
+### Off-server copy to OneDrive (task 8.2c, plan `docs/archive/plans/8.2c_plan.md`)
 
 **Why:** a fire, a deleted droplet or a lost DigitalOcean account would take `/root/backups` with
 it (RISK-23). So every night at **03:20 Ulaanbaatar** (20 min after the backup) the server sends an
@@ -641,10 +641,10 @@ prints only `db/`. (Fallback way from B6: skip the fence and run C2 with
 
 ```bash
 cd ~/Downloads/Capstone/oil-change-predictor
-scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-ari.key
+deploy/scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-ari.key
 ```
 
-(or with a downloaded file: `scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-ari.key ~/Downloads/oil_change_<…>.sql.gz.age`)
+(or with a downloaded file: `deploy/scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-ari.key ~/Downloads/oil_change_<…>.sql.gz.age`)
 
 What it does: downloads the newest copy, decrypts it with your key, loads it into a throw-away
 Postgres 16 container, compares rows per table, deletes everything.
@@ -660,7 +660,7 @@ onedrive.com to a USB stick. It is encrypted, so this is safe.
 **C4. Test the paper key once (now), then delete its file.**
 
 ```bash
-scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-paper.key
+deploy/scripts/offsite_restore_test.sh --key ~/ocp-keys/ocp-offsite-paper.key
 ```
 
 Check: same OK as C2. Now type the `AGE-SECRET-KEY-1…` line **from the printed sheet** into a
@@ -669,7 +669,7 @@ new file and test that too (this proves the print is readable):
 ```bash
 nano /tmp/paper-test.key
 chmod 600 /tmp/paper-test.key
-scripts/offsite_restore_test.sh --key /tmp/paper-test.key
+deploy/scripts/offsite_restore_test.sh --key /tmp/paper-test.key
 ```
 
 Check: OK again (if "could not decrypt": a typo, compare with the sheet). Then delete both files:
@@ -775,7 +775,7 @@ Each phone logs in once and is remembered for 30 days again.
 - Rollback: put the old `UI_PASSWORD` back + `dc up -d api` — cookies made before the change work again
   (they are still valid for their 30 days), cookies made with the new password stop.
 
-## 14. Messenger km bot (task 9.15a-2, plan `docs/plans/9.15a_plan.md`)
+## 14. Messenger km bot (task 9.15a-2, plan `docs/archive/plans/9.15a_plan.md`)
 
 Deployed **switched off** (`MESSENGER_ENABLED=false`): nothing changes for users until Meta is set up.
 The bot only answers drivers who write first (D-131); replies go out within Meta's 24 h window.
@@ -809,7 +809,7 @@ missing setting, never a value).
 cd ~/oil-change-predictor
 git pull
 dc build
-dc run --rm api python -m scripts.migrate        # applies 011 — BEFORE `up`
+dc run --rm api python -m backend.database.migrate        # applies 011 — BEFORE `up`
 dc up -d                                         # api + caddy pick up the new code / Caddyfile
 dc restart caddy                                 # re-reads the Caddyfile (mounted read-only)
 curl -s -o /dev/null -w "%{http_code}\n" "https://app.geoexpert.mn/messenger/webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1"
@@ -830,11 +830,11 @@ systemctl start ocp-messenger-cleanup.service && journalctl -u ocp-messenger-cle
 ```
 
 Rollback (back up first, §12): check out the previous commit, then run the down file by hand
-(`scripts.migrate` only applies; it deletes `plate_mismatch` readings and `messenger` reminders first —
+(`backend.database.migrate` only applies; it deletes `plate_mismatch` readings and `messenger` reminders first —
 see the file) and remove its record:
 
 ```bash
-dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1 < src/data/migrations/011_messenger.down.sql
+dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1 < backend/database/migrations/011_messenger.down.sql
 dc exec -T db psql -U oil -d oil_change -c "DELETE FROM schema_migrations WHERE version = '011'"
 ```
 
@@ -856,7 +856,7 @@ dc exec -T db psql -U oil -d oil_change -c "DELETE FROM schema_migrations WHERE 
 8. **Rotate the verify token** (P5): new `openssl rand -hex 32` in `.env` **and** in the dashboard field
    (verify again), `dc up -d --force-recreate api`.
 9. Check the **Get Started** button (a new thread delivers the ref only through it):
-   `dc exec api python -m scripts.messenger_get_started` sets it only if missing (task 9.15a-3 section below).
+   `dc exec api python -m backend.tools.messenger_get_started` sets it only if missing (task 9.15a-3 section below).
 10. App roles → add testers; each accepts on developers.facebook.com. Until App Review only role users can
     use the bot (dev mode).
 11. OTN: check in the Page / app settings whether One-Time Notification can still be requested; tell the PM.
@@ -874,7 +874,7 @@ cd ~/oil-change-predictor
 git pull
 grep -q '^MESSENGER_PAGE_USERNAME=' .env || echo 'MESSENGER_PAGE_USERNAME=WolfCenterMongolia' >> .env
 dc build
-dc run --rm api python -m scripts.migrate        # applies 012 — BEFORE `up`
+dc run --rm api python -m backend.database.migrate        # applies 012 — BEFORE `up`
 dc up -d
 dc logs --tail 20 api                            # "Application startup complete"
 ```
@@ -885,7 +885,7 @@ answers every postback, so a button that is already there (e.g. set earlier by n
 only a missing one is set (payload `GET_STARTED`, plus our greeting if the Page has none):
 
 ```bash
-dc exec api python -m scripts.messenger_get_started
+dc exec api python -m backend.tools.messenger_get_started
 #   current: get_started payload = '…'
 #   current: greeting = '…'
 #   OK: Get Started is set and the bot answers it (every postback) — nothing changed
@@ -901,3 +901,33 @@ re-subscribe the three fields (step 7). Messages sent meanwhile are still in the
 
 Logs show only the event type and result (`messenger event: asked`, `saved`, `not_km`, …), never a PSID,
 message text, token or secret.
+
+## 15. One-time switch to the new folder structure
+
+The clean-structure change moved `src/`, `scripts/` and `configs/` into `backend/`, `frontend/`, `ml/` and
+`deploy/`. The systemd units on the server hold the OLD paths, so **after pulling, backups and the Messenger
+cleanup fail until step 3 is done**. Do all steps in one go, not near 03:00-04:00 (backup time).
+No database change: same volume, no new migration. `data/`, `models/` and `.env` stay where they are.
+
+```bash
+cd /root/oil-change-predictor
+# 1) A fresh backup with the old script, BEFORE pulling. Note the commit for a rollback.
+scripts/backup.sh && git rev-parse --short HEAD
+# 2) New code + images
+git pull
+docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml up -d
+# 3) Refresh ONLY the units that are already installed (installs nothing new)
+for f in deploy/systemd/*.service; do
+  t="/etc/systemd/system/$(basename "$f")"; [ -e "$t" ] && cp "$f" "$t"
+done
+systemctl daemon-reload
+# 4) Check
+docker compose -f docker-compose.prod.yml ps
+systemctl start ocp-backup.service && systemctl status ocp-backup.service --no-pager
+grep -rlE 'predictor/scripts/|src\.' /etc/systemd/system/ocp-* || echo "no old paths left"
+```
+
+If a unit was edited by hand on the server, compare it first: `diff <repo unit> <installed unit>`.
+
+Rollback: `git checkout <commit from step 1>`, then repeat build, `up -d` and step 3.

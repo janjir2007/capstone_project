@@ -1,4 +1,4 @@
-"""Tests for task 7.1c: scripts/slide_facts.py and scripts/latency_bench.py (fixtures only, no model files)."""
+"""Tests for task 7.1c: ml/tools/slide_facts.py and ml/tools/latency_bench.py (fixtures only, no model files)."""
 
 import io
 
@@ -6,8 +6,8 @@ import pandas as pd
 import pytest
 from PIL import Image
 
-from scripts import latency_bench as lb
-from scripts import slide_facts as sf
+from ml.tools import latency_bench as lb
+from ml.tools import slide_facts as sf
 
 MD = """# Doc
 

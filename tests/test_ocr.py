@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.cv.char_cnn import (
+from ml.vision.char_cnn import (
     CLASSES,
     DIGITS,
     CharCNN,
@@ -22,10 +22,10 @@ from src.cv.char_cnn import (
     save,
     set_seed,
 )
-from src.cv.char_segment import CHAR_SIZE, Blob, keep_consistent, reading_order, segment
-from src.cv.ocr_data import labels_by_image, padded_crop
-from src.cv.ocr_easyocr import ALLOWLIST, join_pieces
-from src.cv.ocr_metrics import (
+from ml.vision.char_segment import CHAR_SIZE, Blob, keep_consistent, reading_order, segment
+from ml.vision.ocr_data import labels_by_image, padded_crop
+from ml.vision.ocr_easyocr import ALLOWLIST, join_pieces
+from ml.vision.ocr_metrics import (
     Prediction,
     char_accuracy,
     confusion_pairs,

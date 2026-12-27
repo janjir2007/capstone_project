@@ -17,9 +17,9 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.api.config import ConfigError, build_database_url, load_settings, to_sqlalchemy_url
-from src.api.db import create_db_engine, database_is_up, get_session
-from src.api.main import create_app
+from backend.api.config import ConfigError, build_database_url, load_settings, to_sqlalchemy_url
+from backend.api.db import create_db_engine, database_is_up, get_session
+from backend.api.main import create_app
 from tests.test_schema import database_url as postgres_test_url
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -158,7 +158,7 @@ def pinned_lines(path: Path) -> set[str]:
 
 def test_api_requirements_are_pinned_subset_of_main() -> None:
     """The Docker image uses exactly the versions everyone else uses."""
-    api = pinned_lines(ROOT / "requirements-api.txt")
-    assert api, "requirements-api.txt is empty"
+    api = pinned_lines(ROOT / "backend/requirements.txt")
+    assert api, "backend/requirements.txt is empty"
     assert all("==" in line for line in api)
     assert api <= pinned_lines(ROOT / "requirements.txt")

@@ -1,12 +1,12 @@
-"""Tests for src/cv/ocr_tune.py (Task 3.6b). All plates and images are FAKE."""
+"""Tests for ml/vision/ocr_tune.py (Task 3.6b). All plates and images are FAKE."""
 
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from src.cv.ocr_metrics import Prediction
-from src.cv.ocr_tune import (
+from ml.vision.ocr_metrics import Prediction
+from ml.vision.ocr_tune import (
     MD_MARKER,
     choose_threshold,
     config_rank,
@@ -97,8 +97,8 @@ def test_write_section_replaces_only_its_own_section(tmp_path: Path) -> None:
 def test_same_weights_detects_identical_and_different_models() -> None:
     import torch
 
-    from src.cv.char_cnn import CharCNN, set_seed
-    from src.cv.ocr_tune import same_weights
+    from ml.vision.char_cnn import CharCNN, set_seed
+    from ml.vision.ocr_tune import same_weights
 
     set_seed(1)
     a = CharCNN()

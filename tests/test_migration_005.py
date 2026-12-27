@@ -2,7 +2,7 @@
 
 Checks: UP adds the 4 rows with Ari's Mongolian labels, OSRM km + source, the
 categories mn_china / mn_russia, and leaves the 7 old rows unchanged;
-scripts/migrate.py applies it after 004; DOWN removes them again (also when a
+backend/database/migrate.py applies it after 004; DOWN removes them again (also when a
 service record points to one) and UP works again.
 
 Needs a running PostgreSQL (``docker compose up -d db``); otherwise SKIPPED.
@@ -17,7 +17,7 @@ from collections.abc import Iterator
 import psycopg
 import pytest
 
-from scripts import migrate as M
+from backend.database import migrate as M
 from tests.test_migrate import SQL_DIR
 from tests.test_schema import database_url
 

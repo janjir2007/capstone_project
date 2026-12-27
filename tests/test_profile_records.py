@@ -1,4 +1,4 @@
-"""Tests for src/data/profile_records.py (Task 1.4a).
+"""Tests for ml/data_prep/profile_records.py (Task 1.4a).
 
 All data here is FAKE. The Excel file is written to pytest's tmp_path, so no
 spreadsheet ever lands in the repo (D-015).
@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.data.profile_records import (
+from ml.data_prep.profile_records import (
     find_personal_columns,
     main,
     parse_dates,

@@ -13,7 +13,7 @@ from collections.abc import Iterator
 import psycopg
 import pytest
 
-from scripts import migrate as M
+from backend.database import migrate as M
 from tests.test_migrate import SQL_DIR
 from tests.test_migration_010 import columns, fails, tables
 from tests.test_schema import database_url

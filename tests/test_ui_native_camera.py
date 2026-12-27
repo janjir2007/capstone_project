@@ -12,8 +12,8 @@ import pytest
 
 pytest.importorskip("streamlit")
 
-from src.ui import native_camera  # noqa: E402
-from src.ui.native_camera import CapturedPhoto, parse_payload  # noqa: E402
+from frontend import native_camera  # noqa: E402
+from frontend.native_camera import CapturedPhoto, parse_payload  # noqa: E402
 
 
 def payload(data: bytes = b"\xff\xd8fake-jpeg", **extra) -> dict:

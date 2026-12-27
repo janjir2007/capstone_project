@@ -1,4 +1,4 @@
-"""Tests for src/artlab/client.py (tasks 9.6a, 9.6b-1; moved in 9.6b-2): the read-only allow-list,
+"""Tests for backend/artlab/client.py (tasks 9.6a, 9.6b-1; moved in 9.6b-2): the read-only allow-list,
 env loading, paging, the acc-txn body. No network: FakeArtlab stands in for Artlab."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import urllib.parse
 
 import pytest
 
-from src.artlab.client import ArtlabClient, ArtlabError, NotAllowedError, as_list, load_env
+from backend.artlab.client import ArtlabClient, ArtlabError, NotAllowedError, as_list, load_env
 
 BASE = "https://artlab.test/v2"
 

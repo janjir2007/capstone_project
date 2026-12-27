@@ -1,4 +1,4 @@
-"""Tests for scripts/wipe_demo.py (task 8.2d) on a throwaway PostgreSQL schema.
+"""Tests for backend/database/wipe_demo.py (task 8.2d) on a throwaway PostgreSQL schema.
 
 Schema = schema.sql + migrations 001–007 + schema_migrations + sample_data.sql + one sent reminder,
 so every table the real database has is filled. Skips without PostgreSQL (CI has it).
@@ -11,11 +11,11 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from scripts import migrate
-from scripts import wipe_demo as W
+from backend.database import migrate
+from backend.database import wipe_demo as W
 from tests.test_schema import database_url
 
-SQL_DIR = Path(__file__).resolve().parent.parent / "src" / "data"
+SQL_DIR = Path(__file__).resolve().parent.parent / "backend" / "database"
 SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002_destinations_name_mn.up.sql",
              "migrations/003_reminders_sent.up.sql", "migrations/004_destinations_name_mn_rest.up.sql",
              "migrations/005_destinations_cross_border.up.sql",

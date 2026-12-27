@@ -1,11 +1,11 @@
-"""Tests for src/ml/dataset.py and src/ml/baselines.py (Tasks 2.1–2.3a). Fake data only."""
+"""Tests for ml/training/dataset.py and ml/training/baselines.py (Tasks 2.1–2.3a). Fake data only."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.ml import baselines as B
-from src.ml import dataset as D
+from ml.training import baselines as B
+from ml.training import dataset as D
 
 
 def fake_fleet(n_vehicles: int = 20, visits: int = 8, seed: int = 0) -> pd.DataFrame:

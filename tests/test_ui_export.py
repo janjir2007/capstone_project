@@ -1,4 +1,4 @@
-"""Tests for src/ui/export.py: the dashboard's Excel file, one row per service (task 9.1 step 2).
+"""Tests for frontend/export.py: the dashboard's Excel file, one row per service (task 9.1 step 2).
 Invented data only (RISK-06)."""
 
 import io
@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from openpyxl import load_workbook
 
-from src.ui import export
+from frontend import export
 
 S1 = {"service_date": "2026-09-01", "odometer_km": 205000, "target_km": 220000, "engine_hours": None, "oil_grade": "15W-40",
       "liters": 30.0, "route": "mn_china", "driver_name": "Тест Д.", "driver_phone": "99110001"}

@@ -1,4 +1,4 @@
-"""Tests for src/cv/plate_split.py and the pure helpers of the 3.2 train/eval scripts.
+"""Tests for ml/vision/plate_split.py and the pure helpers of the 3.2 train/eval scripts.
 
 All plate texts and images are FAKE; real photos are never used in tests.
 """
@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src.cv.eval_detector import yolo_to_xyxy
-from src.cv.ls_export import PlateBox
-from src.cv.plate_split import (
+from ml.vision.eval_detector import yolo_to_xyxy
+from ml.vision.ls_export import PlateBox
+from ml.vision.plate_split import (
     build_dataset,
     check_no_leak,
     dataset_file_stem,
@@ -21,7 +21,7 @@ from src.cv.plate_split import (
     split_groups,
     yolo_label_lines,
 )
-from src.cv.train_detector import run_name, train_args
+from ml.vision.train_detector import run_name, train_args
 
 
 def fake_task(tid: int, image: str, texts: list[str], skipped: bool = False) -> dict:

@@ -1,4 +1,4 @@
-"""Tests for task 9.6b-3: src/artlab/sync.py (+ migration 009).
+"""Tests for task 9.6b-3: backend/artlab/sync.py (+ migration 009).
 
 A fake Artlab (no network) serves SYNTHETIC bills / acc-txn reports; the database is a throwaway
 schema (schema.sql + sample data + migrations 001–009) inside a transaction that is rolled back.
@@ -17,9 +17,9 @@ from datetime import date
 import psycopg
 import pytest
 
-from scripts import migrate as M
-from src.artlab import sync as Y
-from src.artlab.client import ArtlabClient, ArtlabError, artlab_settings
+from backend.database import migrate as M
+from backend.artlab import sync as Y
+from backend.artlab.client import ArtlabClient, ArtlabError, artlab_settings
 from tests.test_migrate import SQL_DIR
 from tests.test_schema import database_url
 

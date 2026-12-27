@@ -27,9 +27,9 @@ Supabase), Next.js, Docker, GitHub Actions.
 - Add packages to `requirements.txt` with exact versions (==), only if your
   code imports them.
 - Write pytest tests for core functions. Run `pytest -v` before finishing.
-- Feature engineering lives ONLY in `src/common/features.py` (training and API
-  share it). Plate normalization lives ONLY in `src/common/plates.py`.
-- The reminder km/day engine lives ONLY in `src/api/pace.py` (a business rule,
+- Feature engineering lives ONLY in `backend/common/features.py` (training and API
+  share it). Plate normalization lives ONLY in `backend/common/plates.py`.
+- The reminder km/day engine lives ONLY in `backend/api/pace.py` (a business rule,
   not a model feature, so not in features.py; task 9.14a).
 
 ## Privacy (RISK-06)
