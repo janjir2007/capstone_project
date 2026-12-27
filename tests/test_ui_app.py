@@ -9,7 +9,7 @@ install frontend/requirements.txt to run these).
 """
 
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import unquote
 from pathlib import Path
@@ -20,8 +20,8 @@ import pytest
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from backend.common.input_checks import (APPROVER_NEEDED, NO_CONTRACT, PAID_NEEDS_PRICE, PHONE_NEEDED, PHONE_WRONG,
-                                        PRICE_NEEDED)
+from backend.common.input_checks import (APPROVER_NEEDED, NO_CONTRACT, PAID_AMOUNT_CHANGES, PAID_NEEDS_PRICE,
+                                        PHONE_NEEDED, PHONE_WRONG, PRICE_NEEDED)
 from frontend import api_client, common, logic  # noqa: E402
 
 APP = str(Path(__file__).resolve().parent.parent / "frontend" / "app.py")
@@ -35,6 +35,9 @@ DESTINATIONS = [
     {"id": 7, "name": "Other / several / unknown", "route_category": "mixed"},
 ]
 
+# Airtable task 5, made up. The codes are «Дотоод код»; T901 is the maker's «Код».
+FILTERS = [{"code": "FLT-901", "maker_code": "T901", "name": "Тест фильтр А", "filter_type": "Тосны"},
+           {"code": "FLT-902", "maker_code": None, "name": "Тест фильтр Б", "filter_type": None}]
 
 GOOD_TOKEN = "v1.good.token"   # the only cookie FakeApi accepts when login_required
 
@@ -67,6 +70,10 @@ class FakeApi:
         self.periods: list[str] = []                # period of every GET /stats/period (9.12)
         # Airtable task 3: GET /companies/with-contract ([] = no company can pay; None -> 503)
         self.contracts: list[dict] | None = []
+        # Airtable task 5: GET /products/filters (None -> 503) and every PUT /services/{id}/items
+        self.stock: list[dict] | None = FILTERS
+        self.filters_at: str | None = datetime.now(timezone.utc).isoformat()
+        self.item_puts: list[tuple[int, list[dict]]] = []
         # 9.14a-3: pace per vehicle (None = the API's "no usable pace"), readings, km checks
         self.paces: dict[int, dict] = {}
         self.readings: list[dict] = []
@@ -114,9 +121,19 @@ class FakeApi:
             "created_at": f"{TODAY}T10:00:00+08:00",
             "payer": body.get("payer"), "payer_company": body.get("payer_company"),  # None = before task 3
             **{k: body.get(k) for k in ("approved_by_name", "approved_by_position", "approved_by_phone")},
+            # Airtable task 5: None = saved before it (add_vehicle); [] = none from us
+            "filters_supplied": None if body.get("items") is None else bool(body["items"]),
+            "items": self._lines(body.get("items") or []),
         }
+        _add_up(service)
         self.services.append(service)
         return service
+
+    def _lines(self, items: list[dict]) -> list[dict]:
+        """The API's answer for a list of filters: with name and sum."""
+        names = {f["code"]: f for f in FILTERS}
+        return [{"name": names[i["code"]]["name"], "maker_code": names[i["code"]]["maker_code"], **i,
+                 "line_mnt": i["quantity"] * i["unit_price_mnt"]} for i in items]
 
     @staticmethod
     def _key(text: str) -> str:
@@ -124,7 +141,7 @@ class FakeApi:
 
     def card(self, vehicle: dict) -> dict:
         history = sorted(
-            (s for s in self.services if s["vehicle_id"] == vehicle["id"]),
+            (_add_up(s) for s in self.services if s["vehicle_id"] == vehicle["id"]),
             key=lambda s: (s["service_date"], s["id"]),
             reverse=True,
         )
@@ -173,6 +190,11 @@ class FakeApi:
         if path == "/companies/with-contract":
             return (httpx.Response(200, json=self.contracts) if self.contracts is not None
                     else httpx.Response(503, json={"detail": "service unavailable"}))
+        if path == "/products/filters":
+            return (httpx.Response(200, json={"updated_at": self.filters_at, "filters": self.stock})
+                    if self.stock is not None else httpx.Response(503, json={"detail": "service unavailable"}))
+        if path.startswith("/services/") and path.endswith("/items") and request.method == "PUT":
+            return self._items(int(path.split("/")[2]), **json.loads(request.content))
         if path == "/destinations":
             return httpx.Response(200, json=self.destinations)
         if path.startswith("/vehicles/") and "/readings" in path and request.method == "POST":  # 9.14a
@@ -351,13 +373,22 @@ class FakeApi:
         if body.get("payer") == "company" and by_company is None:
             return httpx.Response(422, json={"detail": NO_CONTRACT})
         service = self._add_service(vehicle["id"], {"payer": "driver", **body, "payer_company": by_company})
-        price = body.get("price_mnt")  # 9.16b: a new service is tracked
-        service.update(price_mnt=price, paid_at=None, marked_unpaid_at=None, unpaid_since=None,
+        service["price_mnt"] = body.get("price_mnt")
+        price = _add_up(service)["total_mnt"]  # 9.16b: a new service is tracked
+        service.update(paid_at=None, marked_unpaid_at=None, unpaid_since=None,
                        amount_due=None, payment_status="paid" if price == 0 or body.get("paid") else "pending")
         return httpx.Response(201, json={
             "service": service, "vehicle_id": vehicle["id"],
             "vehicle_created": created, "company_created": created,
         })
+
+
+def _add_up(service: dict) -> dict:
+    """filters_mnt and total_mnt, which the database keeps right."""
+    service["filters_mnt"] = sum(i["line_mnt"] for i in service.get("items") or [])
+    price = service.get("price_mnt")
+    service["total_mnt"] = None if price is None else price + service["filters_mnt"]
+    return service
 
 
 def _service_or_error(fake: "FakeApi", sid: int, action: str | None = None) -> tuple[dict | None, httpx.Response | None]:
@@ -366,7 +397,7 @@ def _service_or_error(fake: "FakeApi", sid: int, action: str | None = None) -> t
         return None, httpx.Response(404, json={"detail": f"service {sid} not found"})
     if service.get("payment_status") is None:
         return None, httpx.Response(409, json={"detail": {"code": "not_tracked", "message": "saved before 9.16b"}})
-    if action in ("unpaid", "undo_paid") and service.get("price_mnt") == 0:
+    if action in ("unpaid", "undo_paid") and _add_up(service)["total_mnt"] == 0:
         return None, httpx.Response(409, json={"detail": {"code": "price_zero", "message": "price 0"}})
     return service, None
 
@@ -403,7 +434,7 @@ def _fake_payment(self: "FakeApi", sid: int, action: str, driver_phone: str | No
                        amount_due=None, unpaid_since=None)
     elif action == "unpaid":
         service.update(payment_status="unpaid", paid_at=None, marked_unpaid_at=f"{TODAY}T11:00:00+08:00",
-                       unpaid_since=f"{TODAY}T11:00:00+08:00", amount_due=service.get("price_mnt"))
+                       unpaid_since=f"{TODAY}T11:00:00+08:00", amount_due=service["total_mnt"])
     else:
         service.update(payment_status="pending", paid_at=None, amount_due=None, unpaid_since=None)
     return httpx.Response(200, json=service)
@@ -414,17 +445,39 @@ def _fake_price(self: "FakeApi", sid: int, price_mnt: int | None, driver_phone: 
     service, error = _service_or_error(self, sid)
     if error is not None:
         return error
-    if refused := _no_phone(service, price != 0 and service["payment_status"] != "paid" or (
-            service.get("price_mnt") == 0 and price != 0 and not service.get("paid_at")), driver_phone):
+    was = _add_up(service)["total_mnt"]
+    total = None if price is None else price + service["filters_mnt"]
+    if refused := _no_phone(service, total != 0 and service["payment_status"] != "paid" or (
+            was == 0 and total != 0 and not service.get("paid_at")), driver_phone):
         return refused
     if refused := _no_price(service, bool(service.get("paid_at")), price, PAID_NEEDS_PRICE):
         return refused
     self.prices.append((sid, price))
     service["price_mnt"] = price
-    if price == 0:
+    _add_up(service)
+    if total == 0:
         service.update(payment_status="paid", amount_due=None, unpaid_since=None)
     elif service["payment_status"] == "unpaid":
-        service["amount_due"] = price
+        service["amount_due"] = total
+    return httpx.Response(200, json=service)
+
+
+def _fake_items(self: "FakeApi", sid: int, items: list[dict], driver_phone: str | None = None) -> httpx.Response:
+    """PUT /services/{id}/items like the API (tests/test_filters_api.py): paid money never changes silently."""
+    service = next(s for s in self.services if s["id"] == sid)
+    if service.get("filters_supplied") is None:
+        return httpx.Response(409, json={"detail": {"code": "no_filters", "message": "saved before task 5"}})
+    was, new = _add_up(service)["total_mnt"], sum(i["quantity"] * i["unit_price_mnt"] for i in items)
+    total = None if service.get("price_mnt") is None else service["price_mnt"] + new
+    if service.get("paid_at") and total != was:
+        return httpx.Response(422, json={"detail": {"code": "paid_amount", "message": PAID_AMOUNT_CHANGES}})
+    if refused := _no_phone(service, total != 0 and not service.get("paid_at"), driver_phone):
+        return refused
+    self.item_puts.append((sid, items))
+    service.update(items=self._lines(items), filters_supplied=bool(items))
+    _add_up(service)
+    if not service.get("paid_at") and service["payment_status"] != "unpaid":
+        service["payment_status"] = "paid" if total == 0 else "pending"
     return httpx.Response(200, json=service)
 
 
@@ -437,7 +490,7 @@ def _fake_receivables(self: "FakeApi", limit: int) -> httpx.Response:
         owed = [s for s in self.services if s["vehicle_id"] == v["id"] and s.get("payment_status") == "unpaid"]
         if owed:
             trucks.append({"vehicle_id": v["id"], "identifier": v["identifier"], "company_name": v["company"]["name"],
-                           "services": len(owed), "amount_mnt": sum(s.get("price_mnt") or 0 for s in owed),
+                           "services": len(owed), "amount_mnt": sum(_add_up(s)["total_mnt"] or 0 for s in owed),
                            "services_no_price": sum(1 for s in owed if s.get("price_mnt") is None),
                            "oldest_service_date": min(s["service_date"] for s in owed),
                            "oldest_unpaid_since": min(s.get("unpaid_since") or f"{TODAY}T10:00:00+08:00" for s in owed),
@@ -454,6 +507,7 @@ def _fake_receivables(self: "FakeApi", limit: int) -> httpx.Response:
 
 FakeApi._payment = _fake_payment
 FakeApi._price = _fake_price
+FakeApi._items = _fake_items
 FakeApi._receivables = _fake_receivables
 
 
@@ -526,11 +580,20 @@ def type_plate(at: AppTest, plate: str, kind: str = "plate") -> AppTest:
     return click(at, "Үйлчилгээ бүртгэх")
 
 
-def to_form(at: AppTest, plate: str, kind: str = "plate", paid: str | None = "unpaid") -> AppTest:
-    """The open form, with «Төлөөгүй» chosen (Airtable task 3: one of the two must be); paid=None = as it opens."""
+def to_form(at: AppTest, plate: str, kind: str = "plate", paid: str | None = "unpaid",
+            filters: str | None = "none") -> AppTest:
+    """The open form, with «Төлөөгүй» (Airtable task 3) and «Солиогүй / өөрийнх нь» (task 5) chosen: both must be
+    answered. None = as it opens."""
     at = type_plate(at, plate, kind)
     at = click(at, "Зөв, үргэлжлүүлэх") if step(at) == "confirm" else at
+    if filters:
+        at = at.segmented_control(key="flt_choice_rec").set_value(filters).run()
     return choose_paid(at, paid) if paid else at
+
+
+def no_filters(at: AppTest) -> AppTest:
+    """«Солиогүй / өөрийнх нь», for a form that was not opened with to_form."""
+    return at.segmented_control(key="flt_choice_rec").set_value("none").run()
 
 
 def choose_paid(at: AppTest, paid: str) -> AppTest:
@@ -684,14 +747,14 @@ def test_new_vehicle_full_flow(fake_api) -> None:
     assert texts(at.title) == ["Үйлчилгээ бүртгэх"]
     assert '<div class="vh-id">0001ТЕС</div>' in html_blocks(at)
     assert "Шинэ машин" in html_blocks(at)
-    at = click(choose_paid(fill_new_vehicle(at), "unpaid"), "Хадгалах")
+    at = click(choose_paid(no_filters(fill_new_vehicle(at)), "unpaid"), "Хадгалах")
     assert not at.exception, at.exception
     body, force = fake_api.posts[-1]
     assert force is False
     assert body == {
         "identifier_type": "plate", "identifier": "0001ТЕС", "oil_grade": "15W-40", "liters": 28.5,
         "company_name": "Тодорхойгүй", "vehicle_model": "Foton Auman", "odometer_km": 120000,
-        "driver_name": "Тест Б.", "driver_phone": "99110099",
+        "driver_name": "Тест Б.", "driver_phone": "99110099", "items": [],
     }  # 9.5a: no destination / route
     assert step(at) == "success"
     assert "Хадгалагдлаа" in html_blocks(at)
@@ -1000,7 +1063,7 @@ def test_photo_recognized_existing_truck(fake_api, phone) -> None:
     assert at.expander[0].label == "Тос, жолооч өөрчлөх"
     assert not at.pills                                            # 9.5a: no destination question
     at.number_input(key="f_odometer_km").set_value(215000)
-    at = click(choose_paid(at, "unpaid"), "Хадгалах")
+    at = click(choose_paid(no_filters(at), "unpaid"), "Хадгалах")
     assert step(at) == "success" and "destination_id" not in fake_api.posts[-1][0]
     assert "company_name" not in fake_api.posts[-1][0]             # existing plate: no company (T8)
 
@@ -1797,7 +1860,7 @@ def pay_buttons(at: AppTest, where: str = "card") -> list[str]:
 def test_record_form_shows_and_sends_the_full_price(fake_api, typed, shown, sent) -> None:
     at = fill_new_vehicle(to_form(run_app(RECORD), "1234 УБА"))
     field = at.text_input(key="f_price_mnt")
-    assert field.label == "Нийт үнэ (₮)" and field.value == ""      # optional, never pre-filled
+    assert field.label == "Үйлчилгээний үнэ (₮)" and field.value == ""      # optional, never pre-filled
     field.set_value(typed).run()
     at.run()                                                          # another redraw changes nothing
     assert at.text_input(key="f_price_mnt").value == typed
@@ -1882,7 +1945,7 @@ def test_odd_plate_is_warned_about_not_blocked(fake_api) -> None:
     assert SHAPE_NOTE in html_blocks(at)                                # on the plate screen
     at = click(at, "Үйлчилгээ бүртгэх")
     assert SHAPE_NOTE in html_blocks(at) and '<div class="vh-id">НАА</div>' in html_blocks(at)
-    at = click(choose_paid(fill_new_vehicle(at), "unpaid"), "Хадгалах")
+    at = click(choose_paid(no_filters(fill_new_vehicle(at)), "unpaid"), "Хадгалах")
     assert step(at) == "success" and fake_api.posts[-1][0]["identifier"] == "НАА"
 
 
@@ -2303,10 +2366,10 @@ def test_dashboard_excel_has_price_and_status_but_no_list_phone(fake_api) -> Non
     vehicles = fake_api._search("", 1000, None, True).json()["vehicles"]
     sheet = openpyxl.load_workbook(io.BytesIO(export.search_workbook(vehicles, date(2026, 10, 12), "x"))).active
     header = [c.value for c in sheet[export.HEADER_ROW]]
-    assert header[-2:] == ["Үнэ (₮)", "Төлбөр"]
+    assert header[-5:] == ["Үйлчилгээний үнэ (₮)", "Фильтр", "Фильтрийн үнэ (₮)", "Нийт (₮)", "Төлбөр"]
     rows = list(sheet.iter_rows(min_row=export.HEADER_ROW + 1, values_only=True))
-    assert rows[0][-2:] == (60000, "Авлага")                       # newest service first
-    assert all(r[-2:] == (None, None) for r in rows[1:])             # old services: empty cells
+    assert rows[0][-5:] == (60000, None, None, 60000, "Авлага")                       # newest service first
+    assert all(r[-5:] == (None,) * 5 for r in rows[1:])             # old services: empty cells
     cells = " ".join(str(c) for r in rows for c in r if c is not None)
     assert "88119900" not in cells                                   # only the per-service «Утас» column
 

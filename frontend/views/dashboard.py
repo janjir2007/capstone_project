@@ -445,7 +445,7 @@ def history_panel(vehicle_id: int, due_hours: int = 24) -> None:
             f'{common.company_payer_html(service)}</td>'
             f'<td data-l="Гүйлт → дараагийн" class="n">{html.escape(meter)}'
             f'{"" if target == logic.NOT_GIVEN else f"<div class=ph>→ {html.escape(target)}</div>"}</td>'
-            f'<td data-l="Тос">{html.escape(oil)} · {html.escape(liters)}</td>'
+            f'<td data-l="Тос">{html.escape(oil)} · {html.escape(liters)}{common.filters_html(service)}</td>'
             f'<td data-l="Жолооч">{html.escape(driver)}<div class="ph">{html.escape(phone)}</div></td></tr>'
             for service, (day, meter, target, oil, liters, driver, phone)
             in zip(history, logic.history_table_rows(history))

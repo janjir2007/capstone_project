@@ -12,8 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
-from backend.common.input_checks import (PHONE_WRONG, clean_plate, debt_problems, normalize_phone,
-                                         odometer_problem, phone_problem)
+from backend.common.input_checks import (PHONE_WRONG, UNKNOWN_FILTER, clean_plate, debt_problems, normalize_phone,
+                                         odometer_problem, phone_problem, total_amount)
 
 # --- Labels (UI text in Mongolian) ------------------------------------------
 
@@ -99,6 +99,7 @@ API_MESSAGES_MN: dict[str, str] = {
     "the km check is not due yet": "Км шалгах өдөр хараахан болоогүй байна.",
     "asked for no more messages": "Энэ утас мессеж хүлээж авахгүй гэсэн.",
     "only readings typed in by hand": "Зөвхөн гараар бүртгэсэн км-ийг буцаана.",
+    "service price + filters is over": "Нийт дүн хэт их байна (100 000 000₮ хүртэл).",  # Airtable task 5
 }
 
 
@@ -568,8 +569,8 @@ def payment_cell_text(service: dict | None) -> str | None:
     badge = payment_badge(service)
     if badge is None:
         return None
-    price = service.get("price_mnt")
-    return badge[0] if price is None else f"{badge[0]} · {money_text(price)}"
+    amount = badge_amount(service)
+    return f"{badge[0]} · {amount}" if amount else badge[0]
 
 
 def payment_column_colors(vehicles: list[dict]) -> tuple[list[str], list[str]]:
@@ -641,9 +642,11 @@ def filters_text(query: str, filters: dict[str, Any], company_names: dict[int, s
     return " · ".join(parts) or "Шүүлтүүргүй — бүх машин"
 
 
-PRICE_COLUMN, PAYMENT_COLUMN = "Үнэ (₮)", "Төлбөр"  # 9.16b
+PRICE_COLUMN, PAYMENT_COLUMN = "Үйлчилгээний үнэ (₮)", "Төлбөр"  # 9.16b; renamed in Airtable task 5
+FILTERS_COLUMN, FILTERS_PRICE_COLUMN, TOTAL_COLUMN = "Фильтр", "Фильтрийн үнэ (₮)", "Нийт (₮)"
 EXPORT_COLUMNS = ("Огноо", "Дугаар", "Компани", "Маршрут", "Тос", "Литр", "Гүйлт (км)", "Моторын цаг",
-                  TARGET_COLUMN, "Жолооч", "Утас", PRICE_COLUMN, PAYMENT_COLUMN)
+                  TARGET_COLUMN, "Жолооч", "Утас", PRICE_COLUMN, FILTERS_COLUMN, FILTERS_PRICE_COLUMN, TOTAL_COLUMN,
+                  PAYMENT_COLUMN)
 
 
 def service_export_rows(vehicles: list[dict]) -> list[dict[str, Any]]:
@@ -665,6 +668,10 @@ def service_export_rows(vehicles: list[dict]) -> list[dict[str, Any]]:
                 "Жолооч": s.get("driver_name"),
                 "Утас": phone_text(s.get("driver_phone")) or None,
                 PRICE_COLUMN: s.get("price_mnt"),  # 9.16b: a number (None = no price)
+                FILTERS_COLUMN: supplied_text(s) or None,
+                # empty = not asked (saved before Airtable task 5), 0 = none from us or free
+                FILTERS_PRICE_COLUMN: None if s.get("filters_supplied") is None else s.get("filters_mnt"),
+                TOTAL_COLUMN: amount_owed(s),  # empty without a service price: a part is not the total
                 PAYMENT_COLUMN: PAYMENT_LABELS.get(s.get("payment_status") or ""),  # None for old services
             })
     rows.sort(key=lambda r: r["Дугаар"] or "")
@@ -772,7 +779,7 @@ FORM_FIELDS = (
     "liters",
     "driver_name",
     "driver_phone",
-    "price_mnt",  # 9.16b: «Нийт үнэ (₮)», optional, never pre-filled (prices change)
+    "price_mnt",  # 9.16b: the service price without filters, optional, never pre-filled (prices change)
     # Airtable task 3, never pre-filled either: "paid" = PAID / UNPAID / None (nothing chosen yet)
     "paid", "payer", "payer_company_id", "approved_by_name", "approved_by_position", "approved_by_phone",
 )  # 9.5a: no destination / route (the DB columns and old values stay)
@@ -886,14 +893,22 @@ def build_service_payload(
     for name in ("driver_name", "driver_phone"):
         if _clean(form.get(name)):
             payload[name] = _clean(form.get(name))
-    # 9.16b: «Нийт үнэ (₮)», optional; typed as text ("85 000"), sent as a whole number
+    # Airtable task 5: filters from us, each with its own price
+    items, problems = filter_items(form.get("filter_choice"), form.get("filter_rows") or [])
+    errors.extend(problems)
+    if items is not None:
+        payload["items"] = items
+    # 9.16b: the service price, optional; typed as text ("85 000"), sent as a whole number
     price, price_error = parse_price(form.get("price_mnt"))
     if price_error:
         errors.append(price_error)
     elif price is not None:
         payload["price_mnt"] = service_total(price)  # the only conversion on this form
     if not price_error:
-        fields, problems = _payment_fields(form, payload.get("price_mnt"))
+        filters_mnt = filters_sum(form.get("filter_choice"), form.get("filter_rows") or [])
+        if (payload.get("price_mnt") or 0) + filters_mnt > MAX_PRICE_MNT:
+            errors.append(TOTAL_TOO_BIG)
+        fields, problems = _payment_fields(form, payload.get("price_mnt"), filters_mnt)
         payload.update(fields)
         errors.extend(problems)
     return payload, errors
@@ -912,17 +927,17 @@ PAYER_IS_FINAL = "Хадгалсны дараа төлөгчийг апп дээ
 COMPANIES_NOT_LOADED = "Гэрээт компанийн жагсаалтыг уншиж чадсангүй."
 
 
-def _payment_fields(form: dict[str, Any], price: int | None) -> tuple[dict[str, Any], list[str]]:
+def _payment_fields(form: dict[str, Any], price: int | None, filters_mnt: int = 0) -> tuple[dict[str, Any], list[str]]:
     """The payment part of a POST /services body, and what is missing (Mongolian).
 
-    ``price`` = the full amount. 0 = a free job: nothing is asked or sent. Company fields left over from an
+    ``price`` = the full service price. Total 0 = a free job: nothing is asked or sent. Company fields left over from an
     earlier «Компани» are not sent when the driver pays or it is paid.
     """
     errors = []
     phone = _clean(form.get("driver_phone"))
     if phone and phone_problem(phone):
         errors.append(PHONE_WRONG)
-    if price == 0:
+    if total_amount(price, filters_mnt) == 0:
         return {}, errors
     choice, payer = form.get("paid"), form.get("payer")
     if choice not in PAID_LABELS:
@@ -936,7 +951,7 @@ def _payment_fields(form: dict[str, Any], price: int | None) -> tuple[dict[str, 
         company = {name: _clean(form.get(name)) for name in company}
         if company["approved_by_phone"] and phone_problem(company["approved_by_phone"]) and PHONE_WRONG not in errors:
             errors.append(PHONE_WRONG)
-    errors += debt_problems(paid=choice == PAID, price_mnt=price, driver_phone=phone,
+    errors += debt_problems(paid=choice == PAID, price_mnt=price, filters_mnt=filters_mnt, driver_phone=phone,
                             payer="company" if by_company else "driver", **company)
     if by_company:
         return {"payer": "company", **company}, errors
@@ -949,8 +964,9 @@ def payment_line(form: dict[str, Any], companies: list[dict]) -> str | None:
     if error:
         return None
     price = service_total(price)
-    amount = price_text(price)
-    if price == 0:
+    filters_mnt = filters_sum(form.get("filter_choice"), form.get("filter_rows") or [])
+    amount = amount_text(price, filters_mnt)
+    if total_amount(price, filters_mnt) == 0:
         return "Үнэгүй · 0₮"
     if form.get("paid") == PAID:
         return None if price is None else f"Төлсөн · {amount}"
@@ -1232,7 +1248,7 @@ PRICE_TOO_BIG = "Үнэ хэт их байна (100 000 000₮ хүртэл)."
 
 
 def parse_price(raw: Any) -> tuple[int | None, str | None]:
-    """«Нийт үнэ (₮)» field -> (whole tugrik or None, Mongolian error or None).
+    """«Үйлчилгээний үнэ (₮)» field -> (whole tugrik or None, Mongolian error or None).
 
     Spaces (also no-break / thin), commas, apostrophes and «₮» are thousands decoration: "85 000",
     "85,000", "85000₮" -> 85000. Empty -> (None, None). A decimal or a minus is refused, not rounded.
@@ -1276,6 +1292,122 @@ def price_question(typed: int | None) -> dict[str, Any] | None:
     return {"value": typed, "text": f"Үнэ {money_text(typed)} зөв үү?", "yes": f"Тийм, {money_text(typed)}"}
 
 
+# --- Airtable task 5: filters with their own price ------------------------------
+
+FILTERS_NONE, FILTERS_OURS = "none", "ours"
+FILTER_CHOICES = {FILTERS_NONE: "Солиогүй / өөрийнх нь", FILTERS_OURS: "Манайхаас"}
+MAX_FILTERS, MAX_FILTER_QUANTITY, MAX_UNIT_PRICE_MNT = 20, 50, 10_000_000  # the API's limits (contract v0.26)
+UNIT_PRICE_ASK_BELOW = 1000  # one filter for 1-999₮: probably the thousands are missing
+SERVICE_PRICE_LABEL = "Үйлчилгээний үнэ (₮)"
+SERVICE_PRICE_NOTE = "Фильтр орохгүй"
+UNIT_PRICE_HINT = "45000 гэж бүтнээр"
+CHOOSE_FILTERS = "Фильтр манайхаас орсон эсэхийг сонгоно уу."
+PICK_FILTER = "Орсон фильтрээ сонгоно уу."
+FILTER_PRICE_NEEDED = "Фильтр бүрийн нэг ширхгийн үнийг оруулна уу. Үнэгүй бол 0."
+FILTER_LIST_EMPTY = "Фильтрийн жагсаалт хоосон байна."
+FILTERS_NOT_LOADED = "Фильтрийн жагсаалтыг уншиж чадсангүй."
+UNIT_PRICE_TOO_BIG = "Нэг ширхгийн үнэ хэт их байна (10 000 000₮ хүртэл)."
+TOTAL_TOO_BIG = API_MESSAGES_MN["service price + filters is over"]
+
+
+def parse_unit_price(raw: Any) -> tuple[int | None, str | None]:
+    """The price of one filter as typed -> (whole tugrik or None, error or None). Never x 1 000: 45 is 45₮."""
+    value, error = parse_price(raw)
+    if error == PRICE_TOO_BIG or (value or 0) > MAX_UNIT_PRICE_MNT:
+        return None, UNIT_PRICE_TOO_BIG
+    return value, error
+
+
+def filters_sum(choice: str | None, rows: list[dict]) -> int:
+    """Quantity x price of the chosen filters; 0 unless they are ours. A price still missing counts as 0:
+    saving is refused then (filter_items)."""
+    if choice != FILTERS_OURS:
+        return 0
+    return sum((r["quantity"] or 0) * (parse_unit_price(r["price"])[0] or 0) for r in rows)
+
+
+def filter_items(choice: str | None, rows: list[dict]) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """``items`` for the API and what is missing (Mongolian). «Солиогүй / өөрийнх нь» -> [] whatever was chosen
+    before; no answer -> None."""
+    if choice not in FILTER_CHOICES:
+        return None, [CHOOSE_FILTERS]
+    if choice == FILTERS_NONE:
+        return [], []
+    if not rows:
+        return [], [PICK_FILTER]
+    items, errors = [], []
+    for r in rows:
+        price, error = parse_unit_price(r["price"])
+        if price is None:
+            errors.append(error or FILTER_PRICE_NEEDED)
+        items.append({"code": r["code"], "quantity": r["quantity"], "unit_price_mnt": price})
+    return items, list(dict.fromkeys(errors))
+
+
+def unit_price_question(filter_choice: str | None, filter_rows: list[dict],
+                        confirmed: list[tuple[str, int]]) -> dict[str, Any] | None:
+    """One piece for 1-999₮ is asked about, never changed -> {code, value, text, yes}; None = nothing to ask."""
+    for r in filter_rows if filter_choice == FILTERS_OURS else []:
+        price = parse_unit_price(r["price"])[0]
+        if price and price < UNIT_PRICE_ASK_BELOW and (r["code"], price) not in confirmed:
+            return {"code": r["code"], "value": price, "yes": f"Тийм, {money_text(price)}",
+                    "text": f"{r['name']}: нэг ширхэг нь {money_text(price)} зөв үү?"}
+    return None
+
+
+def filter_label(product: dict) -> str:
+    """«T901 · Тест фильтр А»: the maker's code first (it is on the box), so both can be searched."""
+    return " · ".join(p for p in (product.get("maker_code"), product["name"]) if p)
+
+
+def filter_line_text(quantity: int, price: int) -> str:
+    """«2 × 45 000₮ = 90 000₮»."""
+    return f"{quantity} × {money_text(price)} = {money_text(quantity * price)}"
+
+
+def supplied_text(service: dict) -> str:
+    """«Тест фильтр А × 2 · Тест фильтр Б × 1»; '' without filters from us."""
+    return " · ".join(f"{i['name']} × {i['quantity']}" for i in service.get("items") or [])
+
+
+def filter_list_note(updated_at: str | None, now: datetime) -> str:
+    """«Жагсаалт 2026-12-24-нийх» when the copy of the list is more than 3 days old, else ''."""
+    when = _when(updated_at)
+    if when is None or now - when <= timedelta(days=3):
+        return ""
+    return f"Жагсаалт {when.astimezone(UB):%Y-%m-%d}-нийх"
+
+
+def amount_owed(service: dict | None) -> int | None:
+    """Service price + filters, as the database adds it up; None = the service price is missing."""
+    service = service or {}
+    return service["total_mnt"] if "total_mnt" in service else service.get("price_mnt")
+
+
+def amount_text(price: int | None, filters_mnt: int) -> str:
+    """«645 000₮»; without a service price «Үнэ оруулаагүй · фильтр 90 000₮»: a part is never shown as the total."""
+    if price is not None:
+        return money_text(price + filters_mnt)
+    return PRICE_NOT_GIVEN + (f" · фильтр {money_text(filters_mnt)}" if filters_mnt else "")
+
+
+def split_text(price: int | None, filters_mnt: int) -> str:
+    """«Үйлчилгээ 555 000₮ + фильтр 90 000₮»; '' when no filter costs anything."""
+    if not filters_mnt:
+        return ""
+    if price is None:
+        return amount_text(None, filters_mnt)
+    return f"Үйлчилгээ {money_text(price)} + фильтр {money_text(filters_mnt)}"
+
+
+def badge_amount(service: dict) -> str:
+    """The amount in a small status pill; '' when nothing is known. With filters the missing price is said."""
+    total = amount_owed(service)
+    if total is not None:
+        return money_text(total)
+    return PRICE_NOT_GIVEN if service.get("filters_mnt") else ""
+
+
 def price_input_text(value: int | None) -> str:
     """The value as the price field shows it: 85000 -> '85 000' (thousands spaced), None -> ''."""
     return "" if value is None else format_number(value)
@@ -1295,30 +1427,31 @@ def _local(moment: str | None) -> str | None:
 def payment_view(service: dict | None, due_hours: int = 24) -> dict[str, Any] | None:
     """The truck card's payment block for one service; None when the service has no status (old rows).
 
-    Keys: status, label, fg, bg, price («85 000₮» / «Үнэ оруулаагүй»), note (the small line), actions (the
+    Keys: status, label, fg, bg, price (the total, «85 000₮» / «Үнэ оруулаагүй»), split («Үйлчилгээ … +
+    фильтр …»), filters («Тест фильтр А × 2»), note (the small line), actions (the
     buttons, in order: "paid" «Төлсөн», "unpaid" «Авлага», "undo_paid" «Буцаах»).
-    Price 0 = nothing owed: «Төлсөн», no button at all (the API refuses «Авлага» / «Буцаах» for it).
+    Total 0 = nothing owed: «Төлсөн», no button at all (the API refuses «Авлага» / «Буцаах» for it).
     """
     badge = payment_badge(service)
     if service is None or badge is None:
         return None
     status = service["payment_status"]
     label, fg, bg = badge
-    price = service.get("price_mnt")
     note, actions = "", []
     if status == "pending":
         note, actions = f"{due_hours} цагийн дараа Авлага болно", ["paid", "unpaid"]
     elif status == "unpaid":  # 9.16c: the service day + days since it (was the unpaid-since day)
         note, actions = service_age_text(service.get("service_date")), ["paid"]
     elif status == "paid":
-        if price == 0:
+        if amount_owed(service) == 0:
             note = "Үнэ 0₮ · төлөх зүйлгүй"
         else:
             paid = _local(service.get("paid_at"))
             note = f"Төлсөн: {paid}" if paid else ""
             actions = ["undo_paid"] if service.get("paid_at") else []
-    return {"status": status, "label": label, "fg": fg, "bg": bg, "price": price_text(price),
-            "note": note, "actions": actions}
+    return {"status": status, "label": label, "fg": fg, "bg": bg, "price": price_text(amount_owed(service)),
+            "split": split_text(service.get("price_mnt"), service.get("filters_mnt") or 0),
+            "filters": supplied_text(service), "note": note, "actions": actions}
 
 
 PAYMENT_ACTION_LABELS: dict[str, str] = {"paid": "Төлсөн", "unpaid": "Авлага", "undo_paid": "Буцаах"}
@@ -1327,6 +1460,7 @@ PAYMENT_DONE: dict[str, str] = {"paid": "Төлсөн гэж тэмдэглэл�
 PAYMENT_CONFLICTS: dict[str, str] = {
     "not_tracked": "Энэ үйлчилгээ төлбөрийн бүртгэл эхлэхээс өмнө хадгалагдсан тул төлбөр тэмдэглэх боломжгүй.",
     "price_zero": "Үнэ 0₮ тул төлөх зүйлгүй. Авлага болгох бол эхлээд үнээ засна уу.",
+    "no_filters": "Энэ үйлчилгээ фильтр бүртгэж эхлэхээс өмнө хадгалагдсан тул фильтр нэмэх боломжгүй.",
 }
 
 
@@ -1349,13 +1483,15 @@ def phone_is_needed(status: int, detail: Any) -> bool:
 
 
 def payment_error_text(status: int, detail: Any) -> str:
-    """One friendly Mongolian sentence for an error of POST /services/{id}/payment or PUT .../price."""
+    """One friendly Mongolian sentence for an error of POST /services/{id}/payment, PUT .../price or .../items."""
     if status == 409 and isinstance(detail, dict) and detail.get("code") in PAYMENT_CONFLICTS:
         return PAYMENT_CONFLICTS[detail["code"]]
     if status == 404:
         return "Үйлчилгээ олдсонгүй. Хуудсаа шинэчилнэ үү."
-    if phone_is_needed(status, detail) or price_is_needed(status, detail):
-        return detail["message"]
+    if status == 422 and isinstance(detail, dict) and detail.get("message"):
+        return detail["message"]  # phone_needed, price_needed, paid_amount: written for the crew
+    if status == 422 and detail == UNKNOWN_FILTER:
+        return detail
     if status == 422:
         return "Үнийг бүхэл тоогоор оруулна уу (0 – 100 000 000₮)."
     return " ".join(error_messages(status, detail))
@@ -1366,16 +1502,16 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
 
     Keys: text «Өмнөх үйлчилгээ (2026-11-12) төлөгдөөгүй» (the OLDEST unpaid date), amount line
     («80 000₮» / «Үнэ оруулаагүй»; several: «нийт 2 үйлчилгээ · 160 000₮»), service_ids (to pay them all),
-    need_price [(id, date)]: new ones that need a price before «Төлсөн» (services before Airtable task 3 do not).
+    need_price [(id, date, filters_mnt)]: new ones that need a price before «Төлсөн» (services before Airtable task 3 do not).
     """
     owed = [s for s in (card or {}).get("history") or [] if s.get("payment_status") == "unpaid"]
     if not owed:
         return None
     oldest = min(owed, key=lambda s: (s.get("service_date") or "", s.get("id") or 0))
-    total = sum(s.get("price_mnt") or 0 for s in owed)
-    no_price = sum(1 for s in owed if s.get("price_mnt") is None)
+    total = sum(amount_owed(s) or 0 for s in owed)
+    no_price = sum(1 for s in owed if amount_owed(s) is None)
     if len(owed) == 1:
-        amount = price_text(oldest.get("price_mnt"))
+        amount = amount_text(oldest.get("price_mnt"), oldest.get("filters_mnt") or 0)
     else:
         amount = f"нийт {len(owed)} үйлчилгээ · {money_text(total)}"
         if no_price:
@@ -1383,7 +1519,8 @@ def unpaid_notice(card: dict | None) -> dict[str, Any] | None:
     payers = sorted({s["payer_company"]["name"] for s in owed if s.get("payer_company")})
     if payers:  # Airtable task 3: the driver may not know that the company owes it
         amount += f" · Төлөгч: {', '.join(payers)}"
-    need_price = [(s["id"], s.get("service_date")) for s in sorted(owed, key=lambda s: s["id"])
+    need_price = [(s["id"], s.get("service_date"), s.get("filters_mnt") or 0)
+                  for s in sorted(owed, key=lambda s: s["id"])
                   if s.get("price_mnt") is None and s.get("payer")]
     return {"need_price": need_price, "text": f"Өмнөх үйлчилгээ ({oldest.get('service_date') or NOT_GIVEN}) төлөгдөөгүй",
             "amount": amount, "service_ids": [s["id"] for s in sorted(owed, key=lambda s: s["id"])]}
@@ -1431,7 +1568,10 @@ def saved_payment_text(service: dict | None) -> str:
     status = (service or {}).get("payment_status")
     if status not in PAYMENT_LABELS:
         return ""
-    price = service.get("price_mnt")
-    head = PRICE_NOT_GIVEN if price is None else f"Үнэ: {money_text(price)}"
+    price, filters_mnt = service.get("price_mnt"), service.get("filters_mnt") or 0
+    if price is not None and filters_mnt:
+        head = f"Нийт: {money_text(price + filters_mnt)} (фильтр {money_text(filters_mnt)})"
+    else:
+        head = amount_text(price, filters_mnt) if price is None else f"Үнэ: {money_text(price)}"
     who = payer_text(service) if status != "paid" else ""
     return f"{head} · {PAYMENT_LABELS[status]}" + (f" · {who}" if who else "")

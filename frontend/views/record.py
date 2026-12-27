@@ -26,7 +26,9 @@ Steps (st.session_state["rec_step"]):
   than the last one -> orange note under the field and a question on «Хадгалах» (below).
   «Хадгалах» -> POST /services; 409 (this truck already has a service today, nothing
   saved) -> «Энэ хоёр дахь үйлчилгээ юу?»: «Тийм, хоёр дахь үйлчилгээ» sends the form again with force=true.
-  9.16b: optional «Нийт үнэ (₮)» in «Энэ удаа» (both layouts): typed as text, sent as price_mnt; never
+  Airtable task 5 (frontend/filters.py): «Фильтр» must be answered; filters from us have their own price per
+  piece, typed in full (1-999₮ is asked about). Service price + filters = the total used for the payment.
+  9.16b: optional «Үйлчилгээний үнэ (₮)» in «Энэ удаа» (both layouts): typed as text, sent as price_mnt; never
   pre-filled. The amount is shown large under the field while typing.
   Airtable task 1 (rules: backend/common/input_checks.py): «Хадгалах» may first ask (rec_ask), one question
   at a time: a km not higher than the last one -> «Тоолуур солисон» / «Гүйлтээ засах»; a total price
@@ -54,11 +56,12 @@ from functools import partial
 
 import streamlit as st
 
-from backend.common.input_checks import PHONE_WRONG, odometer_problem, phone_problem
-from frontend import api_client, common, logic, native_camera
+from backend.common.input_checks import PHONE_WRONG, odometer_problem, phone_problem, total_amount
+from frontend import api_client, common, filters, logic, native_camera
 
 # the open question + the values already confirmed + the contract companies read for this form
 ANSWERS = ("rec_ask", "rec_km_ok", "rec_fast_ok", "rec_price_ok", "rec_companies", "rec_companies_failed")
+REC = "rec"  # the filters of this form (frontend/filters.py)
 PLATE = "plate"  # keeps the price field of the plate screen apart from the card and the dashboard
 NEW_VEHICLE = -1  # option in the "which company?" radio for fleet numbers
 STEP = "rec_step"
@@ -83,6 +86,7 @@ def _apply_form(values: dict) -> None:
         st.session_state[f"f_{name}"] = values.get(name)
     st.session_state["f_odometer_broken"] = bool(values.get("odometer_broken"))  # a checkbox: never None
     st.session_state["f_price_mnt"] = logic.price_input_text(values.get("price_mnt"))  # 9.16b: a text field
+    filters.reset(REC)  # never pre-filled: asked every time
     st.session_state.pop("f_payer", None)  # set when it is drawn, see _payment_inputs
     oil_choice, oil_other = logic.split_choice(values.get("oil_grade"), logic.OIL_GRADES, logic.DEFAULT_OIL_GRADE)
     st.session_state["f_oil_choice"], st.session_state["f_oil_other"] = oil_choice, oil_other
@@ -97,7 +101,7 @@ def _form_values() -> dict:
     form["oil_grade"] = logic.resolve_choice(st.session_state.get("f_oil_choice"), st.session_state.get("f_oil_other"))
     form["vehicle_model"] = logic.resolve_choice(st.session_state.get("f_model_choice"),
                                                  st.session_state.get("f_model_other"))
-    return form
+    return form | filters.read(REC)
 
 
 def _reset() -> None:
@@ -237,7 +241,7 @@ def _status_card() -> dict | None:
     return (st.session_state.get("rec_status") or {}).get("card")
 
 
-def on_unpaid_paid(service_ids: list[int], need_price: list[tuple[int, str]]) -> None:
+def on_unpaid_paid(service_ids: list[int], need_price: list[tuple[int, str, int]]) -> None:
     """Plate screen «Төлсөн»: mark every «Авлага» service of this truck paid, then look it up again.
     Missing prices are asked first, one by one, so it never stops with only some of them paid."""
     if need_price:
@@ -254,7 +258,7 @@ def on_unpaid_paid(service_ids: list[int], need_price: list[tuple[int, str]]) ->
     st.session_state.pop("rec_status", None)  # the next draw asks the API again (fresh statuses)
 
 
-def on_unpaid_price(service_ids: list[int], need_price: list[tuple[int, str]], sid: int, where: str,
+def on_unpaid_price(service_ids: list[int], need_price: list[tuple[int, str, int]], sid: int, where: str,
                     kept: int | None = None) -> None:
     """The price of the first one in ``need_price`` was typed: save it, then the next one or «Төлсөн»."""
     price = common.save_first_price(sid, where, kept)
@@ -286,7 +290,8 @@ def unpaid_box(identifier_type: str, typed: str) -> None:
         if need and st.session_state.get(common.PAY_FIRST) == need[0][0]:
             common.show_pay_message(PLATE)
             common.html_block(f'<div class="pay-line">{html.escape(logic.price_first_text(need[0][1]))}</div>')
-            common.price_field(need[0][0], PLATE, partial(on_unpaid_price, notice["service_ids"], need), first=True)
+            common.price_field(need[0][0], PLATE, partial(on_unpaid_price, notice["service_ids"], need),
+                               first=True, filters_mnt=need[0][2])
             return
         with st.container(horizontal=True, key="rec_unpaid_btns"):
             st.button("Төлсөн", key="btn_unpaid_paid", type="primary", width="stretch",
@@ -354,7 +359,8 @@ def _question(payload: dict, card: dict | None) -> dict | None:
     low = logic.price_question(price)
     if low and st.session_state.get("rec_price_ok") != price:
         return {"kind": "price", **low}
-    return None
+    piece = filters.question(REC)
+    return {"kind": "unit", **piece} if piece else None
 
 
 def on_save(second_service: bool = False) -> None:
@@ -389,6 +395,12 @@ def on_save(second_service: bool = False) -> None:
 def on_value_ok(kind: str, value: int) -> None:
     """«Тоолуур солисон» / «Тийм, 85 000₮»: this km / price is right as typed."""
     st.session_state[f"rec_{kind}_ok"] = value
+    on_save()
+
+
+def on_unit_ok(code: str, price: int) -> None:
+    """«Тийм, 45₮»: one piece of this filter really costs that."""
+    filters.confirm(REC, code, price)
     on_save()
 
 
@@ -474,17 +486,20 @@ def _liters_input(card: dict | None) -> None:
 
 
 def _price_input() -> None:
-    """9.16b: «Нийт үнэ (₮)», optional; whole tugrik. The full amount that will be saved is shown large
+    """9.16b: «Үйлчилгээний үнэ (₮)» without filters, optional; whole tugrik. The full amount that will be saved is shown large
     below. The field itself is never rewritten: 1224 stays 1224 there, so it cannot be converted twice.
     live: sent 0.1 s after the last key, so a quick «Хадгалах» (an iPhone may keep the field focused)
     does not save without the price."""
-    st.text_input("Нийт үнэ (₮)", key="f_price_mnt", placeholder=logic.PRICE_HINT, live="100ms",
-                  help="Заавал биш. Үнэ 0 бол «Төлсөн» болно.")
+    st.text_input(logic.SERVICE_PRICE_LABEL, key="f_price_mnt", placeholder=logic.PRICE_HINT, live="100ms",
+                  help="Заавал биш. Нийт дүн 0 бол «Төлсөн» болно.")
+    common.html_block(f'<div class="sub-note">{logic.SERVICE_PRICE_NOTE}</div>')
     value, error = logic.parse_price(st.session_state.get("f_price_mnt"))
     if error:
         common.html_block(f'<div class="warn-note">{html.escape(error)}</div>')
     elif value is not None:
         common.html_block(f'<div class="price-big">{logic.money_text(logic.service_total(value))}</div>')
+    if not error:
+        filters.total_block(_full_price(), _filters_mnt())
 
 
 def _full_price() -> int | None:
@@ -492,9 +507,19 @@ def _full_price() -> int | None:
     return logic.service_total(_typed_price())
 
 
+def _filters_mnt() -> int:
+    answers = filters.read(REC)
+    return logic.filters_sum(answers["filter_choice"], answers["filter_rows"])
+
+
+def _total() -> int | None:
+    """Service price + filters; None = the service price is missing. The payment questions follow this."""
+    return total_amount(_full_price(), _filters_mnt())
+
+
 def _unpaid() -> bool:
     """«Төлөөгүй» is chosen and something is owed: the phone moves into the payment part."""
-    return st.session_state.get("f_paid") == logic.UNPAID and _full_price() != 0
+    return st.session_state.get("f_paid") == logic.UNPAID and _total() != 0
 
 
 def _phone_note(key: str) -> None:
@@ -529,9 +554,9 @@ def _contract_companies() -> list[dict]:
 
 def _payment_inputs(card: dict | None) -> None:
     """Airtable task 3: «Төлсөн» / «Төлөөгүй» (nothing chosen in advance), then the phone and who pays.
-    A free job (price 0) is not asked; without a price «Төлсөн» is not offered."""
+    A free job (total 0) is not asked; without a price «Төлсөн» is not offered."""
     price = _full_price()
-    if price == 0:
+    if _total() == 0:
         return
     options = [logic.UNPAID] if price is None else [logic.PAID, logic.UNPAID]
     # Only reset a choice that is no longer possible. Writing None while nothing is chosen would send "empty"
@@ -585,6 +610,11 @@ def _open_question() -> dict | None:
     ask = st.session_state.get("rec_ask")
     if ask is None:
         return None
+    if ask["kind"] == "unit":
+        if ask == {"kind": "unit", **(filters.question(REC) or {})}:
+            return ask
+        on_cancel_ask()
+        return None
     about_km = ask["kind"] in ("km", "fast")
     now = st.session_state.get("f_odometer_km") if about_km else _typed_price()
     broken = about_km and st.session_state.get("f_odometer_broken")
@@ -610,7 +640,9 @@ def _save_buttons() -> None:
     elif ask:
         st.warning(ask["text"])
         st.button("Үнэ засах", key="btn_price_fix", on_click=on_cancel_ask, type="primary", width="stretch")
-        st.button(ask["yes"], key="btn_price_ok", on_click=on_value_ok, args=("price", ask["value"]), width="stretch")
+        ok, args = ((on_unit_ok, (ask["code"], ask["value"])) if ask["kind"] == "unit"
+                    else (on_value_ok, ("price", ask["value"])))
+        st.button(ask["yes"], key="btn_price_ok", on_click=ok, args=args, width="stretch")
     elif dup:
         ref = f" (№{dup['existing_id']})" if dup.get("existing_id") else ""
         st.warning(f"Энэ машиныг өнөөдөр аль хэдийн бүртгэсэн{ref}. Энэ хоёр дахь үйлчилгээ юу?")
@@ -644,6 +676,7 @@ def form_recognized(card: dict, checked: dict) -> None:
     common.section("Энэ удаагийн мэдээлэл")
     with st.container(key="card_fresh"):
         _meter_inputs(checked["identifier_type"] == "fleet_no", card, "Одоогийн гүйлт (км)", show_prev=False)
+        filters.draw(REC)
         _price_input()
         _payment_inputs(card)
         form = _form_values()
@@ -697,6 +730,7 @@ def form_full(card: dict | None, checked: dict) -> None:
         _meter_inputs(is_fleet, card, "Гүйлт (км)", show_prev=True)
         _oil_inputs()
         _liters_input(card)
+        filters.draw(REC)
         _price_input()
         _payment_inputs(card)
 

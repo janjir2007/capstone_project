@@ -220,6 +220,7 @@ def _filled(**overrides) -> dict:
         driver_phone="99110001",
         paid="unpaid",
         payer="driver",
+        filter_choice="none",
     )
     form.update(overrides)
     return form
@@ -237,6 +238,7 @@ def test_payload_new_vehicle() -> None:
         "vehicle_model": "Howo A7",
         "odometer_km": 120000,
         "driver_phone": "99110001",
+        "items": [],  # Airtable task 5: none from us
     }
     assert not {"destination_id", "destination_raw", "route"} & set(payload)  # 9.5a: not asked any more
     assert "oil_changer" not in payload  # T6: field removed (optional in the contract)
@@ -277,9 +279,9 @@ def test_payload_engine_hours_only() -> None:
 
 def test_payload_errors_for_empty_form() -> None:
     _, errors = logic.build_service_payload("plate", "  ", True, logic.empty_form())
-    assert len(errors) == 5  # identifier, meter, oil, liters, paid or not (plate: company is automatic, T8; 9.5a: no destination)
+    assert len(errors) == 6  # identifier, meter, oil, liters, filters, paid or not (plate: company is automatic, T8; 9.5a: no destination)
     _, errors = logic.build_service_payload("fleet_no", "  ", True, logic.empty_form())
-    assert len(errors) == 6  # + company (fleet number)
+    assert len(errors) == 7  # + company (fleet number)
 
 
 # --- target km + odometer check (9.5a) -------------------------------------------------
@@ -890,7 +892,7 @@ def test_price_texts():
 
 def test_build_payload_sends_price_only_when_given():
     form = {**logic.empty_form(), "odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "paid": "unpaid",
-            "payer": "driver", "driver_phone": "99110001"}
+            "payer": "driver", "driver_phone": "99110001", "filter_choice": "none"}
     payload, errors = logic.build_service_payload("plate", "1234 УБА", True, {**form, "price_mnt": "85 000"})
     assert not errors and payload["price_mnt"] == 85000
     payload, errors = logic.build_service_payload("plate", "1234 УБА", True, form)
@@ -953,7 +955,7 @@ def test_unpaid_notice():
     assert two["need_price"] == []  # saved before Airtable task 3: paid without a price, as before
     new = logic.unpaid_notice({"history": [{"id": 9, "payment_status": "unpaid", "price_mnt": None, "payer": "driver",
                                             "service_date": "2026-12-28"}]})
-    assert new["need_price"] == [(9, "2026-12-28")]
+    assert new["need_price"] == [(9, "2026-12-28", 0)]
 
 
 def test_receivable_tiles_and_rows():
@@ -1020,7 +1022,7 @@ def test_saved_payment_text_and_export_columns():
     assert logic.saved_payment_text({"payment_status": "pending", "price_mnt": 85000}) == "Үнэ: 85 000₮ · Хүлээгдэж байна"
     assert logic.saved_payment_text({"payment_status": "pending", "price_mnt": None}) == "Үнэ оруулаагүй · Хүлээгдэж байна"
     assert logic.saved_payment_text({"payment_status": None}) == ""
-    assert logic.EXPORT_COLUMNS[-2:] == ("Үнэ (₮)", "Төлбөр")
+    assert logic.EXPORT_COLUMNS[-5:] == ("Үйлчилгээний үнэ (₮)", "Фильтр", "Фильтрийн үнэ (₮)", "Нийт (₮)", "Төлбөр")
     assert logic.PAYMENT_FILTER == ("unpaid", "pending", "paid")
 
 
@@ -1038,7 +1040,8 @@ def test_service_total(typed, total, asked) -> None:
 
 
 def test_payload_has_the_full_amount() -> None:
-    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224", "paid": "paid"}
+    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224", "paid": "paid",
+            "filter_choice": "none"}
     payload, errors = logic.build_service_payload("plate", "1234УБА", False, form)
     assert errors == [] and payload["price_mnt"] == 1_224_000
     assert form["price_mnt"] == "1 224"          # the field is not rewritten, so nothing converts twice
