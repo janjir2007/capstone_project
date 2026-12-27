@@ -53,13 +53,13 @@ def test_service_stores_its_interval_target_and_reading(client: TestClient, pg: 
     new_service(client, "0101 ТЕС", "2026-09-01", km=118_000)
     history = card(client, vid)["history"]
     assert [(s["interval_km"], s["target_km"]) for s in history] == [(10_000, 128_000), (12_000, 112_000)]
-    new_service(client, "0101 ТЕС", "2026-10-01", km=110_000)  # odometer went down: stored, but flagged
+    new_service(client, "0101 ТЕС", "2026-10-01", km=110_000, odometer_replaced=True)  # a new meter: not compared
     rows = pg.execute(text("SELECT reading_date, value, source, status, flag_reason, rate_per_day "
                            "FROM odometer_readings WHERE vehicle_id = :v ORDER BY reading_date"), {"v": vid}).all()
     assert [(str(d), float(v), src, st, fr) for d, v, src, st, fr, _ in rows] == [
         ("2026-07-01", 100_000, "service", "ok", None), ("2026-09-01", 118_000, "service", "ok", None),
-        ("2026-10-01", 110_000, "service", "flagged", "not_higher")]
-    assert [None if r is None else float(r) for *_, r in rows] == [None, 290.3, -266.7]
+        ("2026-10-01", 110_000, "service", "ok", None)]
+    assert [None if r is None else float(r) for *_, r in rows] == [None, 290.3, None]
 
 
 # ---------------------------------------------------------------- the card's pace
@@ -199,7 +199,7 @@ def test_km_check_sent_once_and_counted_apart_from_reminders(client: TestClient,
     body = r.json()
     assert (body["check_on"], body["channel"], body["phone"], body["already_sent"]) == \
         ("2026-10-05", "manual", "99110009", False)
-    assert body["message_text"] == km_check_message("0107 ТЕС", date(2026, 9, 1), CONTACT)
+    assert body["message_text"] == km_check_message("0107ТЕС", date(2026, 9, 1), CONTACT)
     again = client.post(f"/km-checks/{sid}/sent")
     assert again.status_code == 200 and again.json() == body | {"already_sent": True}
     assert vid not in check_ids(client)

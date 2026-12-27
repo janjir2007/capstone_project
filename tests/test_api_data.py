@@ -52,7 +52,7 @@ SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002
              # 9.15a: one ref per sample service (POST /services adds one for new ones)
              "migrations/011_messenger.up.sql", "migrations/012_reading_reviewed.up.sql",
              # 9.16b: AFTER the sample data: the sample services count as saved before 9.16b
-             "migrations/013_service_payment.up.sql"]
+             "migrations/013_service_payment.up.sql", "migrations/014_odometer_flags.up.sql"]
 TODAY = date(2026, 9, 30)
 
 
@@ -550,7 +550,7 @@ def test_new_plate_creates_vehicle_and_company(client: TestClient, pg: Connectio
     # The new truck is found by plate, in any spelling, as a "new" customer.
     card = client.get("/vehicles/lookup", params={"q": "4321УБД"}).json()["vehicles"][0]
     assert card["id"] == created["vehicle_id"]
-    assert (card["identifier"], card["plate_normalized"]) == ("4321 убд", "4321УБД")
+    assert (card["identifier"], card["plate_normalized"]) == ("4321УБД", "4321УБД")  # v0.23: saved clean
     assert (card["service_count"], card["segment"]) == (1, "new")
     assert card["company"]["name"] == "Туршилт Тээвэр ХХК"
 
@@ -662,6 +662,59 @@ def test_new_fleet_number_has_no_plate(client: TestClient) -> None:
     created = client.post("/services", json=body).json()
     card = client.get(f"/vehicles/{created['vehicle_id']}").json()
     assert (card["identifier_type"], card["plate_normalized"], card["company"]["id"]) == ("fleet_no", None, 4)
+
+
+# ---------------- Airtable task 1 (v0.23): km and plate checks ----------------
+
+def km_body(km: int | None, **overrides: Any) -> dict[str, Any]:
+    """A service of the synthetic plate 4321 УБД with this km."""
+    return service_body(odometer_km=km, **overrides)
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_impossible_km_is_422_and_saves_nothing(client: TestClient, pg: Connection, replaced: bool) -> None:
+    tables = ("service_records", "vehicles", "companies", "odometer_readings")
+    before = [count(pg, t) for t in tables]
+    response = client.post("/services", json=km_body(1111111, odometer_replaced=replaced))
+    assert response.status_code == 422 and "бодит биш" in response.json()["detail"]
+    assert [count(pg, t) for t in tables] == before
+
+
+def test_lower_km_needs_odometer_replaced(client: TestClient, pg: Connection) -> None:
+    first = km_body(200000, service_date="2026-09-01")
+    assert client.post("/services", json=first).status_code == 201
+    response = client.post("/services", json=km_body(5000))
+    assert response.status_code == 422 and "200 000" in response.json()["detail"]
+    saved = client.post("/services", json=km_body(5000, odometer_replaced=True))
+    assert saved.status_code == 201
+    assert saved.json()["service"]["odometer_replaced"] is True
+    row = pg.execute(text("SELECT status, rate_per_day FROM odometer_readings WHERE service_id = :s"),
+                     {"s": saved.json()["service"]["id"]}).one()
+    assert tuple(row) == ("ok", None)  # Airtable task 2: a new meter, not compared with the old one
+
+
+def test_km_compared_with_the_newest_service_that_has_one(client: TestClient) -> None:
+    client.post("/services", json=km_body(200000, service_date="2026-09-01"))
+    client.post("/services", json=km_body(None, engine_hours=900.0, service_date="2026-09-10"))
+    assert client.post("/services", json=km_body(150000)).status_code == 422
+    assert client.post("/services", json=km_body(210000)).status_code == 201
+
+
+def test_second_service_same_day_same_km(client: TestClient) -> None:
+    assert client.post("/services", json=km_body(200000)).status_code == 201
+    assert client.post("/services", json=km_body(200000)).status_code == 409  # a double tap: still the 409
+    assert client.post("/services", json=km_body(200000), params={"force": "true"}).status_code == 201
+
+
+def test_late_entry_compared_only_with_earlier_services(client: TestClient) -> None:
+    client.post("/services", json=km_body(200000, service_date="2026-09-20"))
+    assert client.post("/services", json=km_body(150000, service_date="2026-09-01")).status_code == 201
+
+
+@pytest.mark.parametrize(("kind", "typed", "stored"), [("plate", "1234 yba", "1234УВА"), ("fleet_no", "ht-77", "ht-77")])
+def test_new_plate_saved_clean_fleet_number_as_typed(client: TestClient, kind: str, typed: str, stored: str) -> None:
+    created = client.post("/services", json=km_body(1000, identifier=typed, identifier_type=kind)).json()
+    assert client.get(f"/vehicles/{created['vehicle_id']}").json()["identifier"] == stored
 
 
 # ==========================================================================
@@ -780,7 +833,7 @@ def test_same_vehicle_same_date_is_409_and_saves_nothing(client: TestClient, pg:
 
 def test_same_date_twice_today_second_is_409(client: TestClient) -> None:
     """The real case: the form is sent twice (default date = today)."""
-    body = service_body(identifier="1234 УБА", company_name=None)
+    body = service_body(identifier="1234 УБА", company_name=None, odometer_km=300000)
     first = client.post("/services", json=body)
     second = client.post("/services", json=body)
     assert (first.status_code, second.status_code) == (201, 409)
@@ -788,7 +841,7 @@ def test_same_date_twice_today_second_is_409(client: TestClient) -> None:
 
 
 def test_same_date_with_force_is_saved(client: TestClient) -> None:
-    body = service_body(identifier="1234 УБА", company_name=None, service_date="2026-08-10")
+    body = service_body(identifier="1234 УБА", company_name=None, service_date="2026-08-10", odometer_km=300000)
     response = client.post("/services", params={"force": "true"}, json=body)
     assert response.status_code == 201
     card = client.get("/vehicles/1").json()
@@ -801,7 +854,7 @@ def test_force_false_still_checks(client: TestClient) -> None:
 
 
 def test_same_vehicle_other_date_not_a_duplicate(client: TestClient) -> None:
-    body = service_body(identifier="1234 УБА", company_name=None, service_date="2026-08-11")
+    body = service_body(identifier="1234 УБА", company_name=None, service_date="2026-08-11", odometer_km=300000)
     assert client.post("/services", json=body).status_code == 201
 
 

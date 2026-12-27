@@ -290,27 +290,35 @@ def test_target_text() -> None:
 def test_last_odometer_skips_engine_hours_only_services() -> None:
     hours_only = {**SERVICE, "odometer_km": None, "engine_hours": 1200.0}
     older = {**SERVICE, "odometer_km": 190000}
-    assert logic.last_odometer({"history": [hours_only, SERVICE, older]}) == 205000
-    assert logic.last_odometer({"history": [hours_only]}) is None
-    assert logic.last_odometer(None) is None
+    assert logic.last_odometer_service({"history": [hours_only, SERVICE, older]}) == SERVICE
+    assert logic.last_odometer_service({"history": [hours_only]}) is None
+    assert logic.last_odometer_service(None) is None
 
 
-def test_odometer_question_shows_both_numbers() -> None:
-    assert logic.odometer_question(20500, 205000) == "Гүйлт зөв үү? Өмнөх: 205 000 км · одоо: 20 500 км"
-
-
-@pytest.mark.parametrize(("new_km", "last_km", "warns"), [
-    (210000, 205000, False),  # higher: fine
-    (205000, 205000, True),   # same: must be higher
-    (20500, 205000, True),    # a digit missing
-    (None, 205000, False),    # not typed yet
-    (150000, None, False),    # nothing to compare (new truck / mine truck)
+@pytest.mark.parametrize(("new_km", "day", "asked"), [
+    (210000, "2026-10-20", False),   # higher: fine
+    (205000, "2026-10-20", True),    # same: must be higher
+    (205000, "SAME", False),         # a second service on the same day
+    (20500, "2026-10-20", True),     # a digit missing
+    (None, "2026-10-20", False),     # not typed yet
+    (1111111, "2026-10-20", False),  # impossible: an error of its own, not a question
 ])
-def test_odometer_warning(new_km, last_km, warns) -> None:
-    warning = logic.odometer_warning(new_km, last_km)
-    assert (warning is not None) == warns
-    if warns:
-        assert "205 000 км" in warning
+def test_odometer_question(new_km, day, asked) -> None:
+    today = date.fromisoformat(SERVICE["service_date"] if day == "SAME" else day)
+    question = logic.odometer_question(new_km, {"history": [SERVICE]}, today)
+    assert (question is not None) == asked
+    if asked:
+        assert "Өмнөх км 205 000 байсан" in question
+
+
+def test_odometer_question_has_nothing_to_compare() -> None:
+    assert logic.odometer_question(5, None) is None                                                 # new truck
+    assert logic.odometer_question(5, {"history": [{**SERVICE, "odometer_km": None}]}) is None      # mine truck
+
+
+@pytest.mark.parametrize(("typed", "noted"), [("1234 УБА", False), ("1234ЗАВ", False), ("HAA", True), (" - ", True)])
+def test_plate_shape_note(typed, noted) -> None:
+    assert (logic.plate_shape_note(typed) is not None) == noted
 
 
 # --- error messages --------------------------------------------------------------------
@@ -1005,3 +1013,66 @@ def test_saved_payment_text_and_export_columns():
     assert logic.saved_payment_text({"payment_status": None}) == ""
     assert logic.EXPORT_COLUMNS[-2:] == ("Үнэ (₮)", "Төлбөр")
     assert logic.PAYMENT_FILTER == ("unpaid", "pending", "paid")
+
+
+# --- total service price: thousands may be left out (Ari 2026-12-27) ---------------------------
+
+@pytest.mark.parametrize(("typed", "total", "asked"), [
+    (None, None, False), (0, 0, False),
+    (1, 1_000, False), (555, 555_000, False), (1224, 1_224_000, False), (9_999, 9_999_000, False),
+    (10_000, 10_000, True), (85_000, 85_000, True), (99_999, 99_999, True),
+    (100_000, 100_000, False), (1_224_000, 1_224_000, False),
+])
+def test_service_total(typed, total, asked) -> None:
+    assert logic.service_total(typed) == total
+    assert (logic.price_question(typed) is not None) == asked
+
+
+def test_payload_has_the_full_amount() -> None:
+    form = {"odometer_km": 1000, "oil_grade": "15W-40", "liters": 30.0, "price_mnt": "1 224"}
+    payload, errors = logic.build_service_payload("plate", "1234УБА", False, form)
+    assert errors == [] and payload["price_mnt"] == 1_224_000
+    assert form["price_mnt"] == "1 224"          # the field is not rewritten, so nothing converts twice
+
+
+# --- Airtable task 2: broken odometer ---------------------------------------------------------
+
+def test_meter_text_of_a_broken_odometer() -> None:
+    assert logic.service_meter_text({"odometer_broken": True, "odometer_km": None}) == "Спидометр ажиллахгүй"
+    assert logic.service_meter_text({"odometer_broken": True, "engine_hours": 900.0}) == \
+        "Спидометр ажиллахгүй · 900 мц"
+
+
+def test_last_real_km_skips_broken_and_made_up() -> None:
+    history = [{"odometer_km": None, "odometer_broken": True}, {"odometer_km": 1111111}, {"odometer_km": 200000}]
+    assert logic.last_odometer_service({"history": history})["odometer_km"] == 200000
+
+
+# --- «Км зөв үү?»: more than 1 500 km a day since the last real km -----------------------------
+
+def _km_card(*history: tuple[str, int | None]) -> dict:
+    """Newest first; km None = broken odometer."""
+    return {"history": [{"service_date": d, "odometer_km": km, "odometer_broken": km is None} for d, km in history]}
+
+
+@pytest.mark.parametrize(("km", "asked"), [
+    (215_000, False), (260_000, False),          # 40 days: 375 and exactly 1 500 km a day
+    (260_001, True), (2_150_000, True),
+    (150_000, False), (1_111_111, False), (None, False)])  # lower / impossible / empty: other rules
+def test_fast_km_question(km: int | None, asked: bool) -> None:
+    text = logic.fast_km_question(km, _km_card(("2026-11-17", 200_000)), today=date(2026, 12, 27))
+    assert (text is not None) == asked
+    assert text is None or ("Км зөв үү?" in text and "200 000" in text)
+
+
+def test_fast_km_same_day_counts_as_one_day() -> None:
+    card, today = _km_card(("2026-12-27", 200_000)), date(2026, 12, 27)
+    assert logic.fast_km_question(201_500, card, today) is None
+    assert logic.fast_km_question(201_501, card, today) is not None
+
+
+def test_fast_km_not_calculated_across_a_broken_visit() -> None:
+    today = date(2026, 12, 27)
+    assert logic.fast_km_question(900_000, _km_card(("2026-12-20", None), ("2026-11-17", 200_000)), today) is None
+    assert logic.fast_km_question(900_000, _km_card(("2026-12-20", 1_111_111), ("2026-11-17", 200_000)), today)
+    assert logic.fast_km_question(900_000, None, today) is None

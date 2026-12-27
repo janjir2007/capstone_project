@@ -376,11 +376,12 @@ def client(pg: Connection, model_dir: Path) -> Iterator[TestClient]:  # noqa: F8
     savepoint.rollback()
 
 
-def new_service(client: TestClient, plate: str, day: str, km: int = 100_000, phone: str | None = "99110009") -> dict:
+def new_service(client: TestClient, plate: str, day: str, km: int = 100_000, phone: str | None = "99110009",
+                **extra: object) -> dict:
     """POST /services without a destination (9.5a form)."""
     r = client.post("/services", json={"identifier": plate, "company_name": "Test 9.5c", "service_date": day,
                                        "odometer_km": km, "oil_grade": "10W-40", "liters": 36.5,
-                                       "driver_phone": phone})
+                                       "driver_phone": phone, **extra})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -457,7 +458,7 @@ def test_sent_once_then_gone_until_a_new_service(client: TestClient) -> None:
 
 def test_new_service_makes_an_old_reminder_stale(client: TestClient) -> None:
     old = new_service(client, "0003 ТЕС", "2026-06-01")
-    new_service(client, "0003 ТЕС", "2026-10-01")
+    new_service(client, "0003 ТЕС", "2026-10-01", km=112_000)
     r = sent(client, old["service"]["id"])
     assert r.status_code == 409 and r.json()["detail"]["code"] == "not_latest_service"
 

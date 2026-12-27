@@ -31,7 +31,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.api.clock import get_today
 from backend.api.config import Contact, MessengerSettings, ReminderRules
 from backend.api.db import get_session
-from backend.api.history import driver_readings, schedule_of, service_records
+from backend.api.history import driver_readings, gets_reminder, schedule_of, service_records
 from backend.api.messenger.flow import handle_event
 from backend.api.messenger.send import Outgoing, Sender, SendError, otn_send
 from backend.api.models import MessengerOtn, ReminderSent, ServiceRecord, Vehicle
@@ -168,7 +168,7 @@ def send_reminder_by_messenger(service_id: int, response: Response, session: Ses
             "latest_service_id": records[0].id})
     if not messenger.otn_enabled or sender is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Messenger reminders are off (MESSENGER_OTN_ENABLED)")
-    if service.odometer_km is None:
+    if not gets_reminder(service):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "no reminders for a truck without odometer")
     plan = schedule_of(list(reversed(records)), driver_readings(session, [service.vehicle_id], today).get(
         service.vehicle_id, []), rules)

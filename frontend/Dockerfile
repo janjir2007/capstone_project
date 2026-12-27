@@ -18,8 +18,11 @@ WORKDIR /app
 COPY frontend/requirements.txt ./requirements.txt
 RUN pip install -r requirements.txt
 
-# Only the UI code.
+# The UI code.
 COPY frontend/ ./frontend/
+# The form's checks (Airtable task 1): standard library only, so no extra packages.
+COPY backend/__init__.py ./backend/
+COPY backend/common/__init__.py backend/common/plates.py backend/common/input_checks.py ./backend/common/
 
 # Run as a normal user, not root. Code stays root-owned = read-only for the app.
 RUN useradd --create-home --uid 10001 appuser

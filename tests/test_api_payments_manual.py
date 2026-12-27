@@ -180,7 +180,7 @@ def test_unpaid_corrects_a_paid(client: TestClient, pg: Connection, clock: Clock
 def test_an_older_service_can_be_paid(client: TestClient, pg: Connection, clock: Clock) -> None:  # noqa: F811
     """The plate screen pays the truck's OLDER «Авлага» service, not only the newest."""
     old = save(client, pg, price_mnt=70000, service_date="2026-09-01")["id"]
-    save(client, pg, price_mnt=80000)  # a newer one the same truck (different day)
+    save(client, pg, price_mnt=80000, odometer_km=130000)  # a newer one the same truck (different day)
     clock.at(30)
     assert pay(client, old, "paid").json()["payment_status"] == "paid"
 
@@ -231,7 +231,8 @@ def test_price_errors(client: TestClient, pg: Connection, clock: Clock) -> None:
 
 def test_receivables_totals_and_trucks(client: TestClient, pg: Connection, clock: Clock) -> None:  # noqa: F811
     a1 = save(client, pg, plate="1111 УБА", price_mnt=50000, service_date="2026-09-01", driver_phone="99110001")["id"]
-    a2 = save(client, pg, plate="1111 УБА", price_mnt=30000, driver_phone="99110002")["id"]
+    a2 = save(client, pg, plate="1111 УБА", price_mnt=30000, odometer_km=130000,
+              driver_phone="99110002")["id"]
     b1 = save(client, pg, plate="2222 УБА", price_mnt=100000)["id"]
     c1 = save(client, pg, plate="3333 УБА")["id"]                    # no price
     paid = save(client, pg, plate="4444 УБА", price_mnt=70000)["id"]
@@ -244,7 +245,7 @@ def test_receivables_totals_and_trucks(client: TestClient, pg: Connection, clock
     clock.at(24)
     body = client.get("/payments/receivables").json()
     assert (body["total_mnt"], body["count"], body["count_no_price"], body["total_trucks"]) == (180000, 4, 1, 3)
-    assert [t["identifier"] for t in body["trucks"]] == ["2222 УБА", "1111 УБА", "3333 УБА"]  # biggest first
+    assert [t["identifier"] for t in body["trucks"]] == ["2222УБА", "1111УБА", "3333УБА"]  # biggest first
     truck = body["trucks"][1]
     assert (truck["services"], truck["amount_mnt"], truck["services_no_price"]) == (2, 80000, 0)
     assert (truck["service_ids"], truck["oldest_service_date"]) == ([a1, a2], "2026-09-01")
@@ -270,6 +271,18 @@ def test_lookup_and_search_show_the_status(client: TestClient, pg: Connection, c
     card = client.get("/vehicles/lookup", params={"q": "4321УБД"}).json()["vehicles"][0]
     assert (card["last_service"]["id"], card["last_service"]["payment_status"]) == (sid, "unpaid")
     found = client.get("/vehicles/search", params={"payment_status": "unpaid"}).json()["vehicles"]
-    assert [v["identifier"] for v in found] == ["4321 УБД"]
+    assert [v["identifier"] for v in found] == ["4321УБД"]
     clock.at(1)
     assert client.get("/vehicles/search", params={"payment_status": "pending"}).json()["total"] == 1
+
+
+# ---------------------------------------------------------------- the API never multiplies a price
+
+
+@pytest.mark.parametrize("price", [1, 555, 1224, 85000])
+def test_api_stores_the_price_it_gets(client: TestClient, pg: Connection, price: int) -> None:  # noqa: F811
+    """Only the form turns 1224 into 1 224 000 (frontend/logic.py service_total)."""
+    service = save(client, pg, price_mnt=price)
+    assert service["price_mnt"] == price
+    changed = client.put(f"/services/{service['id']}/price", json={"price_mnt": price + 1})
+    assert changed.json()["price_mnt"] == price + 1

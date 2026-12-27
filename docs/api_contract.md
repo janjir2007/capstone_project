@@ -1,6 +1,6 @@
 # API contract — data, model and reminder endpoints (tasks 4.2, 4.2b, 4.3, 4.4)
 
-- **Version:** 0.22 (task 9.16b-2, 2026-11-11) · **Owner:** Backend Engineer
+- **Version:** 0.24 (Airtable task 2, 2026-12-27) · **Owner:** Backend Engineer
 - Extends PROJECT_STATE §8 "API contract" with exact fields. The live, always
   current version is the OpenAPI page of the running API: `http://localhost:8000/docs`.
 - Field names follow [`data_dictionary.md`](data_dictionary.md). Code:
@@ -19,6 +19,7 @@
 | `id`, `vehicle_id` | int | |
 | `service_date` | date `YYYY-MM-DD` | |
 | `odometer_km` | int \| null | |
+| `odometer_broken`, `odometer_replaced` | bool | v0.24 (migration 014) |
 | `target_km` | int \| null | v0.12 (task 9.5a): odometer of the next oil change = `odometer_km` + `interval_km`. Null without `odometer_km` (mine trucks: engine hours only). v0.18 (task 9.14a): **stored** when the service is saved (was computed when shown with today's setting); services saved before have 15000 (migration 010 backfill) |
 | `interval_km` | int \| null | v0.18: the `OIL_INTERVAL_KM` in force when the service was saved (default **12000** since 9.14a, was 15000); null for mine trucks |
 | `engine_hours` | number \| null | |
@@ -211,11 +212,13 @@ Body:
 | Field | Required | Rule |
 |---|---|---|
 | `identifier_type` | no | `plate` (default) or `fleet_no` |
-| `identifier` | **yes** | not blank |
+| `identifier` | **yes** | not blank. v0.23: a new plate is stored normalized («НАА» for a typed `HAA`); a fleet number as typed |
 | `company_name` | if the vehicle is new, and always for `fleet_no` | existing company with the same name **ignoring case and extra spaces** is reused (if old data has two, the oldest); else created with spacing cleaned, case kept. Ignored for an existing plate vehicle |
 | `vehicle_model` | no | used only when the vehicle is new |
 | `service_date` | no | default today; future date → 422 |
-| `odometer_km` / `engine_hours` | **at least one** | ≥ 0; hours 1 decimal |
+| `odometer_km` / `engine_hours` | **at least one** | ≥ 0; hours 1 decimal. v0.23: km of 5+ equal digits (`1111111`) or over 3 000 000 → 422; km not higher than the newest earlier service that has one → 422 (an equal km is fine when that service is from the same day). `detail` = Mongolian text |
+| `odometer_replaced` | no | v0.23, default `false`. `true` = the meter was replaced: a lower km is accepted (an impossible one is not). v0.24: stored; needs `odometer_km`; km per day starts again here |
+| `odometer_broken` | no | v0.24, default `false`. `true` = «Спидометр ажиллахгүй»: no `odometer_km` (→ 422 with one), hours not needed |
 | `oil_grade` | **yes** | not blank |
 | `liters` | **yes** | > 0, 1 decimal |
 | `destination_id` / `destination_raw` | no — **at most one** (v0.12, task 9.5a: was exactly one, D-033) | the app's form no longer asks; old records keep theirs. No destination → prediction falls back to `b0` (`unknown_destination`) |
@@ -528,3 +531,5 @@ The only API routes besides `/health` that Caddy makes public. Not used by the U
 | 0.20 | 2026-11-04 | Task 9.15a-2: Messenger km bot, **additive, off by default**. New `GET/POST /messenger/webhook` (public via Caddy, signed only) and `POST /reminders/{service_id}/messenger` (OTN, behind `MESSENGER_OTN_ENABLED`). `messenger_ready` in `GET /reminders/due` items. Reading `source` `messenger` now written; `flag_reason` + `plate_mismatch`; reminder `channel` + `messenger`. `DELETE /readings/{id}` also removes `messenger` readings. Settings `MESSENGER_ENABLED`, `MESSENGER_OTN_ENABLED`, `META_*`. Needs migration 011 (run `backend.database.migrate` before the new API starts). KmCheck `message_mn` **unchanged** (the m.me text is 9.15a-3) |
 | 0.21 | 2026-11-05 | Task 9.15a-3: new `GET /readings/flagged`, `POST /readings/{id}/reviewed` (needs migration 012, `reviewed_at`). Reminder `message_mn` = TXT-1 B (2 SMS, no «Гео-Эксперт»). KmCheck `message_mn` with the m.me link when `MESSENGER_ENABLED=true` + `MESSENGER_PAGE_USERNAME` (new optional setting), else the dated text ending «Wolf Oil: {contact}». Bot reply for an unknown plate: «Энэ дугаар манай бүртгэлд олдсонгүй. … {contact} руу залгана уу.» |
 | 0.22 | 2026-11-11 | Task 9.16b-2: manual payment per service. Needs **migration 013** (`price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked`; run `backend.database.migrate` before the new API starts). ServiceOut `payment_status` now the manual status (**meaning change**: + `pending`; null = saved before 013; `paid_later` / `unknown` no longer produced), `amount_due` = price while `unpaid`, `match_confidence` always null; new `price_mnt`, `paid_at`, `marked_unpaid_at`, `unpaid_since` (additive); also in the `POST /services` answer. `POST /services` + optional `price_mnt`. New `POST /services/{id}/payment`, `PUT /services/{id}/price`, `GET /payments/receivables`. `GET /vehicles/search?payment_status=` on the manual status (+ `pending`). New setting `PAYMENT_DUE_HOURS` (24). `GET /payments/unpaid` + `/sync-status` (Artlab) unchanged |
+| 0.23 | 2026-12-27 | Airtable task 1: `POST /services` checks the km (**stricter**: impossible or not higher than the last → 422) + new optional `odometer_replaced`; a new plate's `identifier` is stored normalized. No migration |
+| 0.24 | 2026-12-27 | Airtable task 2, **migration 014**: `odometer_broken` (new) and `odometer_replaced` (now stored) in `POST /services` and every service. Broken = no km: reminder `REMINDER_DAYS` after the service, never in `GET /km-checks/due`, no `service` reading; `POST /vehicles/{id}/readings` → 422. Km per day is never counted across a broken or replaced odometer. `GET /reminders/due`: `odometer_km` can be null. The km check skips broken and made-up km |

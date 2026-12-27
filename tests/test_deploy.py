@@ -258,3 +258,37 @@ def test_cleanup_timer_runs_the_cleanup_daily() -> None:
     timer = (ROOT / "deploy" / "systemd" / "ocp-messenger-cleanup.timer").read_text(encoding="utf-8")
     assert "exec -T api python -m backend.api.messenger.cleanup" in service
     assert "OnCalendar=*-*-* 03:30:00 Asia/Ulaanbaatar" in timer and "Unit=ocp-messenger-cleanup.service" in timer
+
+
+# ==========================================================================
+# UI image: it copies only frontend + the backend/common files the UI needs (Airtable task 1)
+# ==========================================================================
+
+def common_modules_used(path: Path) -> set[str]:
+    """Names of the backend.common modules a Python file imports."""
+    text = path.read_text(encoding="utf-8")
+    return (set(re.findall(r"^\s*(?:from|import) backend\.common\.(\w+)", text, flags=re.MULTILINE))
+            | {n for names in re.findall(r"^\s*from backend\.common import (.+)$", text, flags=re.MULTILINE)
+               for n in re.findall(r"\w+", names)})
+
+
+def test_ui_image_has_every_common_module_it_imports() -> None:
+    needed: set[str] = set()
+    todo = set().union(*(common_modules_used(p) for p in (ROOT / "frontend").rglob("*.py")))
+    while todo:  # also what those modules import themselves
+        name = todo.pop()
+        needed.add(name)
+        todo |= common_modules_used(ROOT / "backend" / "common" / f"{name}.py") - needed
+    assert needed == {"plates", "input_checks"}
+    dockerfile = (ROOT / "frontend/Dockerfile").read_text(encoding="utf-8")
+    allowed = (ROOT / "frontend/Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
+    for file in [f"backend/common/{n}.py" for n in needed] + ["backend/__init__.py", "backend/common/__init__.py"]:
+        assert re.search(rf"^COPY .*{re.escape(file)}", dockerfile, flags=re.MULTILINE), file
+        assert f"!{file}" in allowed, file
+
+
+def test_ui_imports_no_backend_code() -> None:
+    """The UI image has only the shared checks: no backend/api, no database code, no ml."""
+    for path in (ROOT / "frontend").rglob("*.py"):
+        assert not re.search(r"^\s*(from|import) (ml\b|backend\.(?!common))", path.read_text(encoding="utf-8"),
+                             flags=re.MULTILINE), path

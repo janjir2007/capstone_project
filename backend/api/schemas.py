@@ -84,6 +84,11 @@ class ServiceCreate(BaseModel):
     # Service
     service_date: date | None = Field(default=None, description="Default: today (Ulaanbaatar). Not in the future")
     odometer_km: int | None = Field(default=None, ge=0)
+    odometer_replaced: bool = Field(default=False, description="true = the meter was replaced, so odometer_km may be "
+                                                               "lower than the last one; km per day starts again here "
+                                                               "(stored since v0.24)")
+    odometer_broken: bool = Field(default=False, description="true = the odometer does not work («Спидометр "
+                                                             "ажиллахгүй»): send no odometer_km (v0.24)")
     engine_hours: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=1)
     oil_grade: RequiredText
     liters: Decimal = Field(gt=0, max_digits=5, decimal_places=1)
@@ -114,7 +119,11 @@ class ServiceCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_rules(self) -> "ServiceCreate":
-        if self.odometer_km is None and self.engine_hours is None:
+        if self.odometer_broken and self.odometer_km is not None:
+            raise ValueError("a broken odometer has no odometer_km")
+        if self.odometer_replaced and self.odometer_km is None:
+            raise ValueError("odometer_replaced needs the odometer_km of the new meter")
+        if self.odometer_km is None and self.engine_hours is None and not self.odometer_broken:
             raise ValueError("give odometer_km or engine_hours (at least one)")
         if self.destination_id is not None and self.destination_raw is not None:
             raise ValueError("give at most one of destination_id or destination_raw")
@@ -152,6 +161,8 @@ class ServiceOut(BaseModel):
     vehicle_id: int
     service_date: date
     odometer_km: int | None
+    odometer_broken: bool = Field(False, description="«Спидометр ажиллахгүй»: no km on this service (v0.24)")
+    odometer_replaced: bool = Field(False, description="The meter was replaced: the km starts again here (v0.24)")
     engine_hours: float | None  # float, so JSON gets a number (Decimal would become a string)
     oil_grade: str
     liters: float
@@ -502,7 +513,8 @@ class DueReminder(BaseModel):
     last_change_date: date
     oil_grade: str
     liters: float
-    odometer_km: int = Field(description="Odometer at the latest service (trucks without one get no reminders)")
+    odometer_km: int | None = Field(description="Odometer at the latest service; null = broken odometer, reminded "
+                                                "by days (mine trucks get no reminders)")
     target_km: int | None = Field(description="Stored on the service (9.14a): odometer_km + interval_km")
     days_since: int = Field(description="Days from the latest service to as_of")
     send_on: date = Field(description="Reminder day (9.14a): with a pace = next_due_date - REMINDER_LEAD_DAYS (5), "

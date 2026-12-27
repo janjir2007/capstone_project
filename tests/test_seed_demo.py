@@ -51,7 +51,7 @@ SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002
              # 9.15a: one ref per sample service (POST /services adds one for new ones)
              "migrations/011_messenger.up.sql", "migrations/012_reading_reviewed.up.sql",
              # 9.16b: AFTER the sample data: the sample services count as saved before 9.16b
-             "migrations/013_service_payment.up.sql"]
+             "migrations/013_service_payment.up.sql", "migrations/014_odometer_flags.up.sql"]
 TODAY = date(2026, 10, 12)
 CONTACT = Contact(name="Geo-Expert", phone="99000001", is_placeholder=False)
 

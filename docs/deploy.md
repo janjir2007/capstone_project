@@ -931,3 +931,136 @@ grep -rlE 'predictor/scripts/|src\.' /etc/systemd/system/ocp-* || echo "no old p
 If a unit was edited by hand on the server, compare it first: `diff <repo unit> <installed unit>`.
 
 Rollback: `git checkout <commit from step 1>`, then repeat build, `up -d` and step 3.
+
+## 16. Airtable tasks 1 + 2: deploy, cleanup, going back (migration 014)
+
+Do the steps in order, one at a time. If a result differs from "You should see", stop. Pick a quiet time, not
+03:00-04:00 (backup time). The app may stop for about a minute in step 5. `<server login>` and `<old commit>` are
+placeholders: never write the real login, an address, a password or a plate in this file.
+
+**1. Look first** (only reads). Log in to the server, then:
+
+```bash
+cd ~/oil-change-predictor
+alias dc='docker compose -f docker-compose.prod.yml'
+git status -sb; git rev-parse --short HEAD; df -h /
+dc exec -T db psql -U oil -d oil_change -c "SELECT count(*) FILTER (WHERE odometer_km IN (111111,1111111,11111111)) AS fake_km, count(*) FILTER (WHERE price_mnt BETWEEN 1 AND 9999) AS low_prices FROM service_records"
+```
+
+You should see: `## main`, a commit code, free disk space, then `7` and `2`. Write the commit code down: it is
+`<old commit>`, the way back. Other counts mean new wrong records: update the cleanup file first.
+
+**2. First backup, and check that it can be restored**
+
+```bash
+systemctl start ocp-backup.service; journalctl -u ocp-backup -n 5 --no-pager
+[ -d deploy/scripts ] && T=deploy/scripts || T=scripts      # old or new folder structure (section 15)
+$T/restore_test.sh
+```
+
+You should see: `backup: OK ...`, then `OK` on every table and `restore_test: OK, ... every row count matches the
+dump`. The test uses a temporary database and only reads the live one.
+
+**3. Merge the pull request on GitHub** and wait until CI on `main` is green. This changes nothing on the server.
+Undo: a pull request that reverts the merge.
+
+**4. Get the code and build**
+
+```bash
+git pull && dc build
+dc run --rm api python -m backend.database.migrate --dry-run
+```
+
+You should see: only `would apply 014_odometer_flags.up.sql`. If another migration is listed, stop.
+Undo: `git checkout <old commit> && dc build && dc up -d`.
+
+**5. Update the database, start, refresh the systemd units.** The units are needed if the server still had the old
+folders: without them the nightly backup fails (section 15). Copying them again does no harm, but a unit edited
+by hand on the server is overwritten: compare it first with `diff`.
+
+```bash
+dc run --rm api python -m backend.database.migrate && dc up -d
+for f in deploy/systemd/*.service; do
+  t="/etc/systemd/system/$(basename "$f")"; [ -e "$t" ] && cp "$f" "$t"
+done
+systemctl daemon-reload
+dc ps
+grep -rlE 'predictor/scripts/|src\.' /etc/systemd/system/ocp-* || echo "no old paths left"
+```
+
+You should see: `applied 014_odometer_flags.up.sql`, every container `Up`, and `no old paths left`.
+Undo: "Going back" below.
+
+**6. Quick check on the phone.** Start a service in the live app, but do not press «Хадгалах»: it would save a real
+record. Price `1224` shows 1 224 000₮; the tick «Спидометр ажиллахгүй» turns the km field off. Leave the form, then
+open «Сануулга» and one truck card: both open without an error.
+
+**7. Second backup, and check it** (this also proves that the backup works with the new folders)
+
+```bash
+systemctl start ocp-backup.service; journalctl -u ocp-backup -n 5 --no-pager
+deploy/scripts/restore_test.sh
+```
+
+You should see: the same OK lines as in step 2.
+
+**8. Cleanup.** The two files are not in git (the first one has real plates). Copy them from the Mac, project folder:
+
+```bash
+scp docs/plans/airtable_2_cleanup.sql local/airtable_2_cleanup_undo.sql <server login>:
+```
+
+Then on the server:
+
+```bash
+dc exec -T db psql -U oil -d oil_change -v ON_ERROR_STOP=1 < ~/airtable_2_cleanup.sql
+```
+
+You should see: `km 7`, `price 2`, a `plate` count, and `COMMIT` as the last line. Any other count of km or prices
+gives an error and changes nothing. Undo (puts back the old km, prices and plate spelling):
+
+```bash
+dc exec -T db psql -U oil -d oil_change -v ON_ERROR_STOP=1 < ~/airtable_2_cleanup_undo.sql
+```
+
+**9. Final check**
+
+```bash
+dc exec -T db psql -U oil -d oil_change -c "SELECT count(*) FILTER (WHERE odometer_km IN (111111,1111111,11111111)) AS fake_km, count(*) FILTER (WHERE price_mnt BETWEEN 1 AND 9999) AS low_prices, count(*) FILTER (WHERE odometer_broken) AS broken FROM service_records"
+rm ~/airtable_2_cleanup.sql
+```
+
+You should see: `0`, `0`, and `7` (more if the crew has already used the tick). On the phone, one of the 7 trucks
+shows «Спидометр ажиллахгүй» in its history. At the next real service, check the price on the success screen.
+
+### Going back after step 5, without losing a service
+
+Do not restore the backup: it would delete everything saved after it. To undo the cleanup too, do that **first**
+(step 8). Continue to `git checkout` only if the database command ended with `DELETE 1` and no error.
+
+```bash
+systemctl start ocp-backup.service                    # keep the newest state too
+dc stop ui api                                        # nobody saves during the switch
+(cat backend/database/migrations/014_odometer_flags.down.sql;
+ echo "DELETE FROM schema_migrations WHERE version = '014';") \
+  | dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1
+git checkout <old commit> && dc build && dc up -d
+for f in deploy/systemd/*.service; do
+  t="/etc/systemd/system/$(basename "$f")"; [ -e "$t" ] && cp "$f" "$t"
+done
+systemctl daemon-reload
+```
+
+What happens to the records:
+
+| Service | After going back |
+|---|---|
+| normal, saved before or after the deploy | unchanged |
+| «Спидометр ажиллахгүй» | kept, with oil, price and payment. The old app shows «0 мц», like a mine truck, and gives **no reminder**: call these trucks yourself |
+| «Тоолуур солисон» | kept with its km; the old app reminds after 75 days |
+| cleaned-up made-up km | stays without a km (as «Спидометр ажиллахгүй»); the old values are in `cleanup_airtable_2` |
+
+List the broken trucks: `SELECT v.identifier, s.service_date, s.driver_phone FROM odometer_flags_undo u JOIN
+service_records s ON s.id = u.service_id JOIN vehicles v ON v.id = s.vehicle_id WHERE u.odometer_broken;`
+
+**Forward again:** `git checkout main`, then steps 4 and 5. Migration 014 puts every tick back and removes the «0 мц».

@@ -3,13 +3,16 @@ request payload, error messages. No Streamlit, no network — easy to test.
 
 Business rules are enforced by the API (docs/api_contract.md). The checks in
 `build_service_payload` only catch obvious gaps early, with a Mongolian
-message; the API stays the source of truth. Plate and phone normalization are
+message; the API stays the source of truth. The km / price / plate checks are shared
+with the API (backend/common/input_checks.py). Plate and phone normalization are
 NOT repeated here (they live in the backend / backend/common/plates.py).
 """
 
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
+
+from backend.common.input_checks import clean_plate, odometer_problem
 
 # --- Labels (UI text in Mongolian) ------------------------------------------
 
@@ -138,9 +141,13 @@ def format_number(value: float | int | None, unit: str = "") -> str:
     return f"{text} {unit}".strip()
 
 
+FAST_KM_PER_DAY = 1_500  # more since the last real km -> «Км зөв үү?» (Ari 2026-12-27)
+ODOMETER_BROKEN = "Спидометр ажиллахгүй"  # Airtable task 2: the tick, and shown where the km would be
+
+
 def service_meter_text(service: dict) -> str:
     """Odometer and/or engine hours of one service, e.g. '205 000 км · 1 200 мц'."""
-    parts = []
+    parts = [ODOMETER_BROKEN] if service.get("odometer_broken") else []
     if service.get("odometer_km") is not None:
         parts.append(format_number(service["odometer_km"], "км"))
     if service.get("engine_hours") is not None:
@@ -154,26 +161,60 @@ def target_text(service: dict | None) -> str:
     return format_number((service or {}).get("target_km"), "км")
 
 
-def last_odometer(card: dict | None) -> int | None:
-    """Newest odometer reading of a truck (history is newest first); skips engine-hours-only services."""
-    for service in (card or {}).get("history") or []:
-        if service.get("odometer_km") is not None:
-            return int(service["odometer_km"])
-    return None
+def last_odometer_service(card: dict | None) -> dict | None:
+    """Newest service with a REAL km (history is newest first); skips engine-hours-only services, broken
+    odometers and made-up values (an old 1111111)."""
+    return next((s for s in (card or {}).get("history") or []
+                 if s.get("odometer_km") is not None and odometer_problem(int(s["odometer_km"])) is None), None)
 
 
-def odometer_warning(new_km: float | int | None, last_km: int | None) -> str | None:
-    """Task 9.5a: warning when the new odometer is NOT higher than the last one (typo, or a replaced
-    meter). Only a warning: the oil changer may still save. None when fine or nothing to compare."""
-    if new_km is None or last_km is None or new_km > last_km:
+def odometer_question(new_km: float | int | None, card: dict | None, today: date | None = None) -> str | None:
+    """The text above «Тоолуур солисон» when the new km is not higher than the truck's last one (a typo,
+    or a replaced meter). None = nothing to ask: fine, nothing to compare, or an impossible km (that one
+    is an error in build_service_payload, with no way past it)."""
+    last = last_odometer_service(card)
+    if new_km is None or last is None or odometer_problem(int(new_km)):
         return None
-    return (f"Гүйлт өмнөхөөсөө ({format_number(last_km, 'км')}) их байх ёстой. "
-            "Зөв эсэхийг шалгана уу.")
+    same_day = str(last.get("service_date"))[:10] == (today or datetime.now(UB).date()).isoformat()
+    return odometer_problem(int(new_km), int(last["odometer_km"]), same_day=same_day)
 
 
-def odometer_question(new_km: float | int, last_km: int) -> str:
-    """The question above «Ингээд хадгалах»: both numbers, so a missing digit is easy to see."""
-    return f"Гүйлт зөв үү? Өмнөх: {format_number(last_km, 'км')} · одоо: {format_number(new_km, 'км')}"
+def fast_km_question(new_km: float | int | None, card: dict | None, today: date | None = None) -> str | None:
+    """«Км зөв үү?» when the new km means more than FAST_KM_PER_DAY since the last real km: usually a digit
+    too many. None = nothing to ask, also when the visit before was a broken odometer: km per day is never
+    calculated across one. A question only: the crew can confirm it, so the API does not refuse it."""
+    last = last_odometer_service(card)
+    if new_km is None or last is None or odometer_problem(int(new_km), int(last["odometer_km"])):
+        return None
+    if ((card or {}).get("history") or [{}])[0].get("odometer_broken"):
+        return None
+    day = _parse_date(last.get("service_date"))
+    if day is None:
+        return None
+    per_day = (int(new_km) - int(last["odometer_km"])) / max(((today or datetime.now(UB).date()) - day).days, 1)
+    if per_day <= FAST_KM_PER_DAY:
+        return None
+    return (f"Өмнөх км {format_number(last['odometer_km'])} ({day.isoformat()}). "
+            f"Өдөрт ~{format_number(round(per_day))} км болж байна. Км зөв үү?")
+
+
+def plate_shape_note(typed: str) -> str | None:
+    """Orange note for a plate that is not 4 digits + 3 letters; it never blocks (some real plates differ)."""
+    try:
+        good = clean_plate(typed)[1]
+    except ValueError:  # only spaces / dashes
+        good = False
+    return None if good else "4 тоо, 3 үсэг байх ёстой"
+
+
+def shown_identifier(identifier_type: str, identifier: str) -> str:
+    """The plate as it will be saved (capital Cyrillic: "HAA" -> «НАА»); a fleet number as typed."""
+    if identifier_type != "plate":
+        return identifier
+    try:
+        return clean_plate(identifier)[0]
+    except ValueError:
+        return identifier
 
 
 def oil_pair_text(last_service: dict | None, usual_liters: float | None) -> str:
@@ -724,6 +765,7 @@ FORM_FIELDS = (
     "company_name",
     "vehicle_model",
     "odometer_km",
+    "odometer_broken",  # Airtable task 2: «Спидометр ажиллахгүй»
     "engine_hours",
     "oil_grade",
     "liters",
@@ -742,7 +784,7 @@ def prefill_from_card(card: dict | None) -> dict[str, Any]:
     """Form values for an existing vehicle, from its last service.
 
     Pre-filled: oil grade, liters, driver, phone (scope §1). Liters fall back to
-    usual_liters. NOT pre-filled (always fresh): odometer, engine hours. Company / model are shown but ignored by the API for an
+    usual_liters. «Спидометр ажиллахгүй» is ticked if it was at the last service (the crew can untick it). NOT pre-filled (always fresh): odometer, engine hours. Company / model are shown but ignored by the API for an
     existing plate vehicle.
     """
     form = empty_form()
@@ -755,6 +797,7 @@ def prefill_from_card(card: dict | None) -> dict[str, Any]:
     form["liters"] = last.get("liters") if last.get("liters") is not None else card.get("usual_liters")
     form["driver_name"] = last.get("driver_name")
     form["driver_phone"] = last.get("driver_phone")
+    form["odometer_broken"] = bool(last.get("odometer_broken"))
     return form
 
 
@@ -802,7 +845,8 @@ def build_service_payload(
         company = UNKNOWN_COMPANY  # field hidden for plates (T8); fleet numbers still type it
     oil_grade = _clean(form.get("oil_grade"))
     liters = form.get("liters")
-    odometer = form.get("odometer_km")
+    broken = bool(form.get("odometer_broken"))
+    odometer = None if broken else form.get("odometer_km")  # a km typed before the tick is not sent
     hours = form.get("engine_hours")
 
     if not identifier:
@@ -810,8 +854,11 @@ def build_service_payload(
     needs_company = is_new_vehicle or identifier_type == "fleet_no"
     if needs_company and not company:
         errors.append("Компанийн нэр (эсвэл эзэмшигч) оруулна уу.")
-    if odometer is None and hours is None:
+    if odometer is None and hours is None and not broken:
         errors.append("Гүйлт (км) эсвэл моторын цагийн аль нэгийг оруулна уу.")
+    km_problem = None if odometer is None else odometer_problem(int(odometer))
+    if km_problem:
+        errors.append(km_problem)
     if not oil_grade:
         errors.append("Тосны төрөл оруулна уу.")
     if liters is None or liters <= 0:
@@ -827,6 +874,8 @@ def build_service_payload(
         payload["company_name"] = company
     if is_new_vehicle and _clean(form.get("vehicle_model")):
         payload["vehicle_model"] = _clean(form.get("vehicle_model"))
+    if broken:
+        payload["odometer_broken"] = True
     if odometer is not None:
         payload["odometer_km"] = int(odometer)
     if hours is not None:
@@ -839,7 +888,7 @@ def build_service_payload(
     if price_error:
         errors.append(price_error)
     elif price is not None:
-        payload["price_mnt"] = price
+        payload["price_mnt"] = service_total(price)  # the only conversion on this form
     return payload, errors
 
 
@@ -1084,6 +1133,9 @@ def preview_rows(preview: dict) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- task 9.16b: manual payment
 
 MAX_PRICE_MNT = 100_000_000  # the API's limit (contract v0.22): catches extra zeros
+FULL_PRICE_FROM = 10_000      # a total below this was typed without its thousands (Ari 2026-12-27)
+USUAL_PRICE_FROM = 100_000    # a total below this is unusual: asked about before saving
+PRICE_HINT = "1224 гэвэл 1 224 000₮"  # placeholder of both price fields
 PRICE_NOT_GIVEN = "Үнэ оруулаагүй"
 PRICE_NOT_WHOLE = "Үнийг бүхэл тоогоор оруулна уу (жишээ нь 85 000)."
 PRICE_TOO_BIG = "Үнэ хэт их байна (100 000 000₮ хүртэл)."
@@ -1113,6 +1165,25 @@ def parse_price(raw: Any) -> tuple[int | None, str | None]:
     if value > MAX_PRICE_MNT:
         return None, PRICE_TOO_BIG
     return value, None
+
+
+def service_total(typed: int | None) -> int | None:
+    """The TOTAL price of one service from the number typed: the thousands may be left out.
+
+    1-9 999 -> x 1 000 (555 -> 555 000, 1224 -> 1 224 000); 0, empty and 10 000 or more stay as typed.
+    Call it once, on what a person typed: never on a stored price (5 -> 5 000 -> 5 000 000), and never
+    for unit prices (per litre, per pack, filters: Airtable task 7). The API gets the full amount.
+    """
+    if typed is not None and 0 < typed < FULL_PRICE_FROM:
+        return typed * 1000
+    return typed
+
+
+def price_question(typed: int | None) -> dict[str, Any] | None:
+    """A typed total of 10 000-99 999 is kept, but asked about -> {value, text, yes}; None = nothing to ask."""
+    if typed is None or not FULL_PRICE_FROM <= typed < USUAL_PRICE_FROM:
+        return None
+    return {"value": typed, "text": f"Үнэ {money_text(typed)} зөв үү?", "yes": f"Тийм, {money_text(typed)}"}
 
 
 def price_input_text(value: int | None) -> str:

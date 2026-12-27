@@ -78,7 +78,7 @@ def test_km_check_text_has_the_services_link_only_when_on(bot: tuple[TestClient,
 
     use(client, ON_LINK)
     on = km_check_of(client, vid)["message_mn"]
-    assert on == f"Сайн байна уу! 9988 НАА машины одоогийн км-ээ хариу бичнэ үү эсвэл {link} Wolf Oil: 99000001"
+    assert on == f"Сайн байна уу! 9988НАА машины одоогийн км-ээ хариу бичнэ үү эсвэл {link} Wolf Oil: 99000001"
     assert sms_parts(on) == 2
     r = client.post(f"/km-checks/{sid}/sent")                  # the stored text = the one sent
     assert r.status_code == 201 and r.json()["message_text"] == on
@@ -88,7 +88,7 @@ def test_reminder_text_is_txt1_b(bot: tuple[TestClient, FakeSender]) -> None:  #
     client, _ = bot
     vid = truck(client, "9988 НАА", day="2026-07-01")["vehicle_id"]
     row = next(r for r in client.get("/reminders/due").json()["reminders"] if r["vehicle_id"] == vid)
-    assert row["message_mn"] == ("Сайн байна уу! 9988 НАА: 2026.07.01-нд 10W-40 тос солиулсан. Дахин солих "
+    assert row["message_mn"] == ("Сайн байна уу! 9988НАА: 2026.07.01-нд 10W-40 тос солиулсан. Дахин солих "
                                  "хугацаа боллоо. Wolf Oil: 99000001")
 
 
@@ -117,7 +117,7 @@ def test_flagged_messenger_reading_listed_then_hidden(bot: tuple[TestClient, Fak
     row = rows[0]
     assert {k: row[k] for k in ("vehicle_id", "identifier", "unit", "value", "reading_date", "flag_reason",
                                 "phone")} == {
-        "vehicle_id": a["vehicle_id"], "identifier": "9988 НАА", "unit": "km", "value": 112000.0,
+        "vehicle_id": a["vehicle_id"], "identifier": "9988НАА", "unit": "km", "value": 112000.0,
         "reading_date": "2026-10-11", "flag_reason": "plate_mismatch", "phone": "99110009"}
 
     first = client.post(f"/readings/{row['reading_id']}/reviewed")

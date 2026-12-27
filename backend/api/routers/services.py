@@ -10,6 +10,8 @@ Steps, all in ONE transaction (either everything is saved or nothing):
    match ignoring case and extra spaces (task 4.2b, backend/api/matching.py).
 4. duplicate guard (task 4.2b): the same vehicle already has a service on
    the same date -> 409, unless the request has ?force=true.
+   Then the km check (v0.23, backend/common/input_checks.py): an impossible km, or one not higher than the
+   last known km -> 422; odometer_replaced=true skips only the comparison.
 5. service record inserted with interval_km = OIL_INTERVAL_KM and target_km = odometer_km + it
    (task 9.14a: stored, so a later change of the setting does not move old targets; none for mine
    trucks), plus its 'service' odometer reading, checked against the service before it.
@@ -23,6 +25,7 @@ PUT  /services/{id}/price     change / clear the price after saving (PM Q2)
 Both answer the updated service; the status itself is computed (backend/api/payments.py manual_status).
 """
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated
 
@@ -41,6 +44,7 @@ from backend.api.models import Company, Destination, ServiceRecord, Vehicle
 from backend.api.payments import MANUAL_PAID
 from backend.api.routers.vehicles import service_out
 from backend.api.schemas import PaymentIn, PriceIn, ServiceCreate, ServiceCreated, ServiceOut
+from backend.common.input_checks import clean_plate, odometer_problem
 from backend.common.plates import normalize_plate
 
 router = APIRouter(tags=["services"])
@@ -125,11 +129,12 @@ def create_vehicle(session: Session, body: ServiceCreate) -> tuple[Vehicle, bool
     if body.company_name is None:
         raise unprocessable("new vehicle: company_name is required (private owner = owner's name)")
     company, company_created = get_or_create_company(session, body.company_name)
+    plate = clean_plate(body.identifier)[0] if body.identifier_type == "plate" else None
     vehicle = Vehicle(
         company=company,
         identifier_type=body.identifier_type,
-        identifier=body.identifier,
-        plate_normalized=normalize_plate(body.identifier) if body.identifier_type == "plate" else None,
+        identifier=plate or body.identifier,  # v0.23: a plate is shown the way it is stored, "HAA" -> «НАА»
+        plate_normalized=plate,
         vehicle_model=body.vehicle_model,
     )
     session.add(vehicle)
@@ -162,6 +167,23 @@ def reject_same_day_duplicate(session: Session, vehicle: Vehicle, service_date: 
         )
 
 
+def reject_wrong_km(body: ServiceCreate, service_date: date, earlier: Sequence[ServiceRecord]) -> None:
+    """422 if odometer_km is impossible or not higher than the last known km.
+
+    ``earlier`` = the vehicle's services on or before service_date, newest first; services without a km
+    (engine hours only, broken odometer) or with a made-up one (an old 1111111) are skipped.
+    odometer_replaced skips the comparison, never the first check.
+    """
+    if body.odometer_km is None:
+        return
+    last = None if body.odometer_replaced else next(
+        (r for r in earlier if r.odometer_km is not None and odometer_problem(r.odometer_km) is None), None)
+    problem = (odometer_problem(body.odometer_km) if last is None else
+               odometer_problem(body.odometer_km, last.odometer_km, same_day=last.service_date == service_date))
+    if problem is not None:
+        raise unprocessable(problem)
+
+
 @router.post("/services", status_code=status.HTTP_201_CREATED, response_model=ServiceCreated)
 def create_service(
     body: ServiceCreate,
@@ -179,15 +201,17 @@ def create_service(
     vehicle = find_vehicle(session, body)
     if vehicle is not None and not force:
         reject_same_day_duplicate(session, vehicle, service_date)
+    # 9.14a: the services before this one (on or before its day; an existing same-day service counts as
+    # before it) -> the km check, and its 'service' reading is checked against the newest of them.
+    earlier = [] if vehicle is None else [
+        r for r in service_records(session, vehicle.id) if r.service_date <= service_date]
+    reject_wrong_km(body, service_date, earlier)
+    previous = earlier[0] if earlier else None
     vehicle_created = company_created = False
     if vehicle is None:
         vehicle, company_created = create_vehicle(session, body)
         vehicle_created = True
 
-    # 9.14a: the service before this one (on or before its day; an existing same-day service counts as
-    # before it) -> its 'service' reading is checked against that one.
-    previous = None if vehicle_created else next(
-        (r for r in service_records(session, vehicle.id) if r.service_date <= service_date), None)
     interval = oil_interval_km() if body.odometer_km is not None else None  # 9.14a: stored, not computed later
     record = ServiceRecord(
         vehicle=vehicle,
@@ -195,6 +219,8 @@ def create_service(
         odometer_km=body.odometer_km,
         interval_km=interval,
         target_km=None if interval is None else body.odometer_km + interval,
+        odometer_broken=body.odometer_broken,
+        odometer_replaced=body.odometer_replaced,
         engine_hours=body.engine_hours,
         oil_grade=body.oil_grade,
         liters=body.liters,
@@ -210,7 +236,9 @@ def create_service(
     session.add(record)
     try:
         session.flush()  # the service's id, for its 'service' reading (9.14a)
-        session.add(service_reading(previous, record))
+        meter_row = service_reading(previous, record)
+        if meter_row is not None:  # none for a broken odometer
+            session.add(meter_row)
         add_ref(session, record)  # 9.15a
         session.commit()
     except IntegrityError as exc:

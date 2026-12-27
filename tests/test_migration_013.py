@@ -53,7 +53,7 @@ def pg_012() -> Iterator[psycopg.Connection]:
 
 def test_runner_applies_013_after_012(pg_012: psycopg.Connection) -> None:
     done = {r[0] for r in pg_012.execute("SELECT version FROM schema_migrations")}
-    assert [m.version for m in M.find_migrations() if m.version not in done] == ["013"]
+    assert [m.version for m in M.find_migrations() if m.version not in done][0] == "013"
     M.apply_one(pg_012, {m.version: m for m in M.find_migrations()}["013"])
     assert NEW_COLUMNS <= columns(pg_012, "service_records")
 

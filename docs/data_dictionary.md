@@ -117,8 +117,10 @@ erDiagram
 | `id` | BIGINT identity | no | — | primary key, auto | system |
 | `vehicle_id` | BIGINT | no | — | FK → `vehicles.id` | system |
 | `service_date` | DATE | no | local date (Ulaanbaatar) | set automatically by the app | system / real / synthetic |
-| `odometer_km` | INTEGER | yes | km | ≥ 0. **At least one of `odometer_km` / `engine_hours` required** | app (always entered fresh) / real / synthetic |
+| `odometer_km` | INTEGER | yes | km | ≥ 0. **`odometer_km`, `engine_hours` or the `odometer_broken` tick required** | app (always entered fresh) / real / synthetic |
 | `engine_hours` | NUMERIC(8,1) | yes | hours | ≥ 0. Used by mine trucks instead of km | app / real / synthetic |
+| `odometer_broken` | BOOLEAN | no | | «Спидометр ажиллахгүй» (migration 014): no km on this service, reminder by days | app |
+| `odometer_replaced` | BOOLEAN | no | | «Тоолуур солисон» (migration 014): the km starts again here | app |
 | `oil_grade` | TEXT | no | e.g. `15W-40` | not blank; no fixed list yet | app (pre-filled from last service) / real / synthetic |
 | `liters` | NUMERIC(5,1) | no | litres | > 0 | app (pre-filled) / real / synthetic |
 | `route` | TEXT | yes | — | `ub_city`, `mn_china`, `mn_russia`, `mine_site`, `mixed`. Nullable because old real records may not have it | app (pre-filled) / real / synthetic |
@@ -295,6 +297,7 @@ Segment rules (checked top to bottom, first match wins):
 | One vehicle per normalized plate | `vehicles_plate_normalized_uq` | UniqueViolation |
 | Fleet number unique per company | `vehicles_fleet_no_per_company_uq` | UniqueViolation |
 | km or engine hours present | `service_records_has_meter` | CheckViolation |
+| broken odometer has no km · replaced one has a km (014) | `service_records_broken_has_no_km`, `service_records_replaced_has_km` | CheckViolation |
 | Phone = 8 digits | column CHECKs | CheckViolation |
 | Route in the 5 values | column CHECK | CheckViolation |
 | Destination exists | `service_records.destination_id` FK | ForeignKeyViolation |
@@ -344,6 +347,7 @@ databases use synthetic rows only.
 | 0.6 | 2026-11-02 | Task 9.5c, migration 007: `reminders_sent.stage` `'single'`, new column `channel`; §2.6 updated for 006 + 007. API `at_risk` = `AT_RISK_DAYS` (150)+ days (§5 lists the SQL function `vehicle_segments()`, D-007, now marked deprecated in §3 / §5) |
 | 0.7 | 2026-11-04 | Task 9.14a, migration 010: `service_records.interval_km` + `target_km` (stored, was computed when shown); new tables `odometer_readings` (§2.7) and `km_checks` (§2.8); `reminders_sent.send_on` follows the km/day reminder day |
 | 0.8 | 2026-11-11 | Task 9.16b-2, migration 013: `service_records.price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked` (manual payment; status computed by the API) |
+| 0.9 | 2026-12-27 | Airtable task 2, migration 014: `service_records.odometer_broken`, `odometer_replaced`; `service_records_has_meter` also accepts a broken odometer |
 
 ## 8. Migrations
 
@@ -369,6 +373,7 @@ A second run changes nothing. `--dry-run` lists what would run. A database migra
 | 005 | `005_destinations_cross_border.up.sql` / `.down.sql` | 4 cross-border destinations (task 1.6, D-081). Tested by `tests/test_migration_005.py` |
 | 010 | `010_km_readings.up.sql` / `.down.sql` | Task 9.14a: `service_records.interval_km` + `target_km` (CHECK both or none, target = odometer + interval; backfill 15000 for every service with an odometer); new tables `odometer_readings` (backfill: one `service` reading per service, flagged by the same rules as `backend/api/pace.py` against the service before it) and `km_checks`. Down drops both tables and both columns. Tested by `tests/test_migration_010.py` (up → down → up, backfill = Python rule, constraints) |
 | 013 | `013_service_payment.up.sql` / `.down.sql` | Task 9.16b: `service_records.price_mnt` (CHECK ≥ 0), `paid_at`, `marked_unpaid_at`, `payment_tracked` (existing rows false, new rows true) + partial index `service_records_not_paid_idx`. Down drops them (prices and clicks lost). Tested by `tests/test_migration_013.py` (up → down → up, old rows untracked, CHECK) |
+| 014 | `014_odometer_flags.up.sql` / `.down.sql` | Airtable task 2: `odometer_broken`, `odometer_replaced` + their rules. Down keeps every service and remembers the ticks in `odometer_flags_undo`; up again restores them |
 
 - **New dev DB** (`docker compose down -v && docker compose up -d db`): docker-compose runs
   only `schema.sql` (same as production, task 7.2); then
