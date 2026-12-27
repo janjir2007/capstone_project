@@ -1,7 +1,7 @@
 # Airtable task 5: filters with their own price — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: approved by Ari on 2026-12-27, being built. "Changes after approval" wins over the older text. Branch `airtable-5-filters`, from `main` @ `b046cb3`.
+> STATUS: approved by Ari on 2026-12-27, built, not merged and not deployed. "Changes after approval" wins over the older text. Branch `airtable-5-filters`, from `main` @ `b046cb3`.
 
 **Goal:** Every service says which filters we supplied and what they cost, and every place that shows or checks
 money uses service price + filters.
@@ -34,6 +34,9 @@ read with Python's own `urllib`, like Artlab).
    never shown as the total, and the debt list counts the service under «Үнэ оруулаагүй». «Төлсөн» stays blocked.
 5. Going back and forward never counts filters twice, also when the price was changed in the old app. Tested.
 6. A mistake is corrected to quantity 0. The row is never deleted.
+
+While building: «Тоо» is a list (1–50), not a typed number, so a quantity cannot get lost when «Хадгалах» is pressed at
+once. The 1–999₮ question starts with the filter's name, because a service can have several.
 
 The table and field IDs are in the code (they open nothing without a token). Token and base ID are only in `.env`.
 
@@ -161,24 +164,24 @@ Messages: «Фильтр манайхаас орсон эсэхийг сонго
 
 ## Build steps (tests first in each, commit after each)
 
-- [ ] **1. Migration + models.** `016_service_filters.{up,down}.sql`, `backend/api/models.py`, `tests/test_migration_016.py`.
+- [x] **1. Migration + models.** `016_service_filters.{up,down}.sql`, `backend/api/models.py`, `tests/test_migration_016.py`.
   Tests: every old total = old price; total follows price and filters; price 0 + priced filter without a phone
   refused; line without a price refused; down keeps every row and folds the price; up again splits it; the three
   "changed in the old app" cases keep the amount owed; empty price stays empty.
-- [ ] **2. Filter list.** `backend/airtable/{__init__,products}.py`, `tests/test_airtable_products.py` (a fake Airtable, no
+- [x] **2. Filter list.** `backend/airtable/{__init__,products}.py`, `tests/test_airtable_products.py` (a fake Airtable, no
   network). Tests: two pages; other categories ignored; disappeared = inactive; down, 401, 422, empty answer, no
   filter and far fewer filters keep the old list; 429 waits and retries; `--check` changes nothing; the token is in no output; only `GET`.
-- [ ] **3. Rules + API.** `backend/common/input_checks.py`, `backend/api/{payments,schemas}.py`, new `routers/products.py`,
+- [x] **3. Rules + API.** `backend/common/input_checks.py`, `backend/api/{payments,schemas}.py`, new `routers/products.py`,
   `routers/services.py`, `backend/tools/fix_payer.py`, new `tests/test_filters_api.py`. Tests: every row of the money
   table through the API; nothing saved after a refusal (no truck, no company); each code of `PUT …/items`; quantity 0
   instead of deleting; every task 3 rule again with filters; debts with filters; old services unchanged.
-- [ ] **4. Form.** `frontend/logic.py`, `api_client.py`, `views/record.py` + UI tests: both layouts, Review Focus 1–4, the
+- [x] **4. Form.** `frontend/logic.py`, `api_client.py`, `views/record.py` + UI tests: both layouts, Review Focus 1–4, the
   1–999₮ question, empty and old list, answers survive «Км зөв үү?» and the second-service question.
-- [ ] **5. Card, dashboard, plate screen, Excel.** `frontend/common.py`, `export.py`, `views/{card,dashboard,record}.py` +
+- [x] **5. Card, dashboard, plate screen, Excel.** `frontend/common.py`, `export.py`, `views/{card,dashboard,record}.py` +
   UI tests. One test compares the total of the same service in all of these places.
-- [ ] **6. Server parts.** `docker-compose.prod.yml`, `.env.example` (names only), `deploy/systemd/ocp-airtable-products.*`.
+- [x] **6. Server parts.** `docker-compose.prod.yml`, `.env.example` (names only), `deploy/systemd/ocp-airtable-products.*`.
   Test: only `airtable-products` gets the Airtable settings, not `api` or `ui`.
-- [ ] **7. Finish.** `docs/api_contract.md`, `data_dictionary.md`, `deploy.md` section 18, `local/phone.sh` (made-up filters, no
+- [x] **7. Finish.** `docs/api_contract.md`, `data_dictionary.md`, `deploy.md` section 18, `local/phone.sh` (made-up filters, no
   token). Full `pytest -v`, phone-size browser run, rehearsal on a made-up copy: old app → up → new app → down → old
   app → up. Handoff report, push, CI green.
 

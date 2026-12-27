@@ -132,6 +132,28 @@ services:
         condition: service_healthy
     logging: *logging
 
+  # Airtable task 5: copies the filter list from Airtable, one run per call (deploy/systemd/ocp-airtable-products.*).
+  # Only this container gets the token (read-only, scope data.records:read), never api or ui. docs/deploy.md §18.
+  airtable-products:
+    image: ocp-api:prod
+    profiles: ["sync"]
+    command: ["python", "-m", "backend.airtable.products"]
+    environment:
+      APP_ENV: prod
+      POSTGRES_USER: ${POSTGRES_USER:-oil}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-oil_change}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      TZ: Asia/Ulaanbaatar
+      # Empty defaults so compose works before Airtable is set up; the copy itself then stops with an error.
+      AIRTABLE_READ_TOKEN: ${AIRTABLE_READ_TOKEN:-}
+      AIRTABLE_BASE_ID: ${AIRTABLE_BASE_ID:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
   ui:
     # Values from docs/guides/ui_run.md §3 (task T5).
     build:

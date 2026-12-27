@@ -1,0 +1,15 @@
+# Daily copy of the filter list from Airtable (Airtable task 5), started by ocp-airtable-products.timer.
+# Install: docs/deploy.md §18. Only reads Airtable. If Airtable is down or sends far fewer filters, the old
+# list stays and this run ends as "failed"; the app does not stop. One run by hand:
+#   systemctl start ocp-airtable-products.service; journalctl -u ocp-airtable-products -n 5 --no-pager
+[Unit]
+Description=Oil change predictor: copy the filter list from Airtable
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/oil-change-predictor
+# Profile "sync": the airtable-products service is never started by `up -d`, only by this run.
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile sync run --rm --no-deps -T airtable-products
+TimeoutStartSec=5min

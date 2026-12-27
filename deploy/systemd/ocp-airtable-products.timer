@@ -1,0 +1,12 @@
+# Filter list from Airtable every day at 07:30 Asia/Ulaanbaatar, before work starts (Airtable task 5).
+# Persistent=true: runs once after a server restart if 07:30 was missed.
+[Unit]
+Description=Copy the filter list from Airtable at 07:30 Asia/Ulaanbaatar
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 Asia/Ulaanbaatar
+Persistent=true
+Unit=ocp-airtable-products.service
+
+[Install]
+WantedBy=timers.target

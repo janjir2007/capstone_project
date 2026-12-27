@@ -26,10 +26,31 @@ ENV_EXAMPLE = (ROOT / ".env.prod.example").read_text(encoding="utf-8")
 # ==========================================================================
 
 def test_four_services() -> None:
-    """`up -d` starts these four; artlab-sync (task 9.6b-3) only runs under the "sync" profile."""
+    """`up -d` starts these four; artlab-sync (9.6b-3) and airtable-products (Airtable task 5) only run under
+    the "sync" profile."""
     always = {name for name, s in SERVICES.items() if not s.get("profiles")}
     assert always == {"db", "api", "ui", "caddy"}
-    assert set(SERVICES) - always == {"artlab-sync"}
+    assert set(SERVICES) - always == {"artlab-sync", "airtable-products"}
+
+
+def test_airtable_token_only_in_its_own_container() -> None:
+    """Airtable task 5: the web app never holds the token, and the examples hold no value."""
+    copy = SERVICES["airtable-products"]
+    assert copy["image"] == SERVICES["api"]["image"] and copy["profiles"] == ["sync"]
+    assert copy["command"] == ["python", "-m", "backend.airtable.products"]
+    assert not any("PASSWORD" in k and k != "POSTGRES_PASSWORD" or "SECRET" in k for k in copy["environment"])
+    holders = {name for name, s in SERVICES.items() if any("AIRTABLE" in k for k in s.get("environment") or {})}
+    assert holders == {"airtable-products"}
+    for example in (".env.example", ".env.prod.example"):
+        lines = (ROOT / example).read_text(encoding="utf-8").splitlines()
+        assert {"AIRTABLE_READ_TOKEN=", "AIRTABLE_BASE_ID="} <= set(lines)
+
+
+def test_airtable_timer_copies_the_list_every_morning() -> None:
+    service = (ROOT / "deploy/systemd/ocp-airtable-products.service").read_text(encoding="utf-8")
+    timer = (ROOT / "deploy/systemd/ocp-airtable-products.timer").read_text(encoding="utf-8")
+    assert "--profile sync run --rm --no-deps -T airtable-products\n" in service and "Type=oneshot" in service
+    assert "OnCalendar=*-*-* 07:30:00 Asia/Ulaanbaatar" in timer and "Unit=ocp-airtable-products.service" in timer
 
 
 def test_artlab_credentials_only_in_the_sync_service() -> None:
