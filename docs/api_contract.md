@@ -1,6 +1,6 @@
 # API contract — data, model and reminder endpoints (tasks 4.2, 4.2b, 4.3, 4.4)
 
-- **Version:** 0.25 (Airtable task 3, 2026-12-27) · **Owner:** Backend Engineer
+- **Version:** 0.26 (Airtable task 5, 2026-12-27) · **Owner:** Backend Engineer
 - Extends PROJECT_STATE §8 "API contract" with exact fields. The live, always
   current version is the OpenAPI page of the running API: `http://localhost:8000/docs`.
 - Field names follow [`data_dictionary.md`](data_dictionary.md). Code:
@@ -31,19 +31,23 @@
 | `driver_name`, `driver_phone`, `oil_changer`, `photo_ref` | string \| null | phone = 8 digits |
 | `created_at` | datetime with offset | |
 | `payment_status` | `paid` \| `unpaid` \| `pending` \| null (`paid_later` \| `unknown` reserved) | **v0.22 (task 9.16b, meaning change):** the MANUAL payment of this service, computed when read (no timer, rule below). `paid` «Төлсөн» · `unpaid` «Авлага» · `pending` «Хүлээгдэж байна». **null** = saved before migration 013 (`payment_tracked` false): no payment status. Also filled in the `POST /services` answer. `paid_later` / `unknown` (v0.16 Artlab roll-up) are no longer produced; kept in the type for a later Artlab fill |
-| `amount_due` | number \| null | v0.22: = `price_mnt` while `unpaid` (null without a price, or when not unpaid). Was the Artlab credit (v0.16) |
+| `amount_due` | number \| null | v0.22: what is owed while `unpaid`; v0.26: = `total_mnt` (null without a price, or when not unpaid). Was the Artlab credit (v0.16) |
 | `match_confidence` | `both` \| `plate` \| `phone` \| null | v0.16 Artlab only; always null since v0.22 (Artlab not connected) |
 | `payer` | `driver` \| `company` \| null | v0.25 (migration 015): who pays. **null** = saved before 015: the debt rules do not apply |
 | `payer_company` | `{id, name}` \| null | v0.25: the paying company (only with `payer` = `company`) |
 | `approved_by_name`, `approved_by_position`, `approved_by_phone` | string \| null | v0.25: who approved it at that company |
-| `price_mnt` | int \| null | v0.22: total price in MNT (whole number); null = no price entered |
+| `price_mnt` | int \| null | v0.22: price in MNT (whole number); null = no price entered. **v0.26: the service only, without filters** |
+| `filters_supplied` | bool \| null | v0.26 (migration 016): were filters ours? **null** = saved before 016 (not asked) |
+| `items` | list | v0.26: `[{code, maker_code, name, quantity, unit_price_mnt, line_mnt}]`, by name; without quantity 0 |
+| `filters_mnt` | int | v0.26: sum of `line_mnt` |
+| `total_mnt` | int \| null | v0.26: `price_mnt` + `filters_mnt`, added up by the database: the amount owed. null while `price_mnt` is null: the filters alone are not the total. Saved before 016: = the old price |
 | `paid_at` | datetime with offset \| null | v0.22: when «Төлсөн» was pressed |
 | `marked_unpaid_at` | datetime with offset \| null | v0.22: when «Авлага» was pressed (kept after a later «Төлсөн») |
 | `unpaid_since` | datetime with offset \| null | v0.22: only with `unpaid`: the earlier of «Авлага» pressed and saved + `PAYMENT_DUE_HOURS` |
 
 **Payment rule (v0.22, task 9.16b, `backend/api/payments.py` `manual_status`)**, in this order:
 1. saved before migration 013 (`payment_tracked` false) → **null**
-2. `paid_at` set, **or `price_mnt` = 0** (nothing owed) → `paid`
+2. `paid_at` set, **or `total_mnt` = 0** (nothing owed; `price_mnt` until v0.25) → `paid`
 3. «Авлага» pressed (`marked_unpaid_at` set) → `unpaid`
 4. now − `created_at` ≥ `PAYMENT_DUE_HOURS` (default **24**; exactly 24 h counts) → `unpaid`
 5. else → `pending`
@@ -228,14 +232,15 @@ Body:
 | `route` | with `destination_raw`: **yes** · otherwise no | D-039: with `destination_id` the route is taken from the destination; a different route → 422 |
 | `driver_name`, `oil_changer`, `photo_ref` | no | blank → null |
 | `driver_phone` | **when not fully paid** (v0.25) | normalized to 8 digits; invalid → 422. v0.25: must start with 5–9 and not be 8 equal digits |
-| `price_mnt` | no | v0.22 (task 9.16b): «Нийт үнэ (₮)», whole number 0–100 000 000 (a JSON integer: `1.5`, `85000.0`, `"85000"` → 422). 0 = nothing owed → `paid` at once |
+| `price_mnt` | no | v0.22 (task 9.16b): «Үйлчилгээний үнэ (₮)» without filters (v0.26), whole number 0–100 000 000 (a JSON integer: `1.5`, `85000.0`, `"85000"` → 422). 0 and no priced filter = nothing owed → `paid` at once |
+| `items` | no | v0.26: filters we supplied, `[{code, quantity, unit_price_mnt}]`: `code` from `GET /products/filters`, 1–50 pieces, price of ONE piece in full (integer, 0–10 000 000, **required**, 0 = free). At most 20, each code once, `price_mnt` + filters ≤ 100 000 000. `[]` = none from us; left out = not asked. Unknown code → 422 |
 | `paid` | no | v0.25, default `false`. `true` = paid in full: `paid_at` is set in the same save. Needs `price_mnt` (→ 422 without one). Partly paid = `false` |
 | `payer` | no | v0.25, default `driver`. `company` needs the next four fields; with `driver` they must be left out (→ 422) |
 | `payer_company_id` | with `company` | v0.25: a company whose contract runs today (`GET /companies/with-contract`), not only the truck's own; else 422 |
 | `approved_by_name`, `approved_by_position`, `approved_by_phone` | with `company` | v0.25: not blank; phone rule as `driver_phone` |
 
 **Debt rules (v0.25, `backend/common/input_checks.py` `debt_problems`)**: a service that is not `paid` and whose
-price is not 0 (an empty price counts as a debt) needs `driver_phone`, also when a company pays. A broken rule →
+total (v0.26: with the filters) is not 0 (an empty price counts as a debt) needs `driver_phone`, also when a company pays. A broken rule →
 422 with the Mongolian reason, nothing saved (no truck and no company either).
 
 Unknown fields → 422 (typo protection).
@@ -273,9 +278,25 @@ a price: `paid` while `price_mnt` is null, or clearing the price of a paid servi
 skip both rules. The payer itself cannot be changed by the API
 (server command `backend.tools.fix_payer`).
 
+v0.26: every rule here uses `total_mnt`. The price is the service only; changing it keeps the filters.
+
 Both: **200** = the updated ServiceOut · **404** unknown service · **409** `detail.code = "not_tracked"`
 (saved before 9.16b) · **409** `detail.code = "price_zero"` (`unpaid` / `undo_paid` on a price-0 service:
 nothing owed, change the price first) · **422** bad body.
+
+### `PUT /services/{id}/items` (v0.26, Airtable task 5)
+Correct the filters of a saved service: `{items: [...], driver_phone?}`, `items` as in `POST /services`, the whole list
+as it should be (`[]` = none were ours). A filter left out stays in the database with quantity 0.
+
+**200** = the updated ServiceOut · **404** unknown service · **409** `detail.code = "no_filters"` (saved before
+migration 016) · **422** `detail.code = "paid_amount"` (paid, and the total would change: `undo_paid` first) · **422**
+`phone_needed` (it becomes a debt and has no phone: send `driver_phone`) · **422** unknown code or a bad list.
+
+### `GET /products/filters` (v0.26, Airtable task 5 — read only)
+The filters that can be chosen, from our own copy of the Airtable list (`backend/airtable/products.py`, daily). Never
+asks Airtable, so it works when Airtable is down.
+- **200** `{updated_at, filters: [{code, maker_code, name, filter_type}]}`, by name. `code` = «Дотоод код», `maker_code` =
+  «Код» (may be null). Never copied: `{updated_at: null, filters: []}`
 
 ### `GET /companies/with-contract` (v0.25, Airtable task 3 — read only)
 Companies that can get new debt today: contract on, and no end date or an end date of today or later.
@@ -483,7 +504,8 @@ Phones that asked for no more messages (`reminder_stops`, migration 006).
 Dashboard «Төлбөр»: every service whose payment rule gives `unpaid` («Авлага»), grouped per truck.
 `limit` 1–1000 (default 200) trucks; the totals count all.
 - **200** `{due_hours, total_mnt, count, count_no_price, total_trucks, trucks: TruckReceivable[]}`
-  - `total_mnt` = sum of prices of every «Авлага» service (a service without a price adds 0)
+  - `total_mnt` = sum of `total_mnt` of every «Авлага» service (v0.26: with filters; without a service price it adds 0,
+    also when it has priced filters)
   - `count` = «Авлага» services, with or without price · `count_no_price` = of these, without a price
     (UI: «Үнэ оруулаагүй: N») · `due_hours` = `PAYMENT_DUE_HOURS` in force
 - TruckReceivable: `vehicle_id, identifier, company_name, services, amount_mnt, services_no_price,
@@ -559,3 +581,4 @@ The only API routes besides `/health` that Caddy makes public. Not used by the U
 | 0.23 | 2026-12-27 | Airtable task 1: `POST /services` checks the km (**stricter**: impossible or not higher than the last → 422) + new optional `odometer_replaced`; a new plate's `identifier` is stored normalized. No migration |
 | 0.24 | 2026-12-27 | Airtable task 2, **migration 014**: `odometer_broken` (new) and `odometer_replaced` (now stored) in `POST /services` and every service. Broken = no km: reminder `REMINDER_DAYS` after the service, never in `GET /km-checks/due`, no `service` reading; `POST /vehicles/{id}/readings` → 422. Km per day is never counted across a broken or replaced odometer. `GET /reminders/due`: `odometer_km` can be null. The km check skips broken and made-up km |
 | 0.25 | 2026-12-27 | Airtable task 3, **migration 015**: debt rules. `POST /services` is **stricter**: not paid in full and price not 0 → `driver_phone` required; phones must start with 5–9. New optional `paid`, `payer`, `payer_company_id`, `approved_by_*`; the same fields (with `payer_company`) in every service. `POST …/payment` and `PUT …/price`: optional `driver_phone`, 422 `phone_needed` / `price_needed` (no «Төлсөн» without a price, also later). New `GET /companies/with-contract`. Receivables: `payer_companies`, `approver_name`, `approver_phone`. Services saved before keep `payer` null and today's behaviour |
+| 0.26 | 2026-12-27 | Airtable task 5, **migration 016**: filters with their own price. New `GET /products/filters`, `PUT /services/{id}/items`; `POST /services` + optional `items`. Every service + `filters_supplied`, `items`, `filters_mnt`, `total_mnt`. **Meaning change:** `price_mnt` = the service without filters; `amount_due`, `payment_status`, the debt rules and the receivables use `total_mnt`. Services saved before: total = old price |

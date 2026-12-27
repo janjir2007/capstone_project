@@ -28,6 +28,7 @@ PaymentStatus = Literal["paid", "unpaid", "pending", "paid_later", "unknown"]
 PaymentAction = Literal["paid", "unpaid", "undo_paid"]
 Payer = Literal["driver", "company"]  # Airtable task 3
 MAX_PRICE_MNT = 100_000_000  # 9.16b: catches a typo of extra zeros (plan R3)
+MAX_UNIT_PRICE_MNT = 10_000_000  # one filter
 MatchConfidence = Literal["both", "plate", "phone"]
 
 
@@ -59,6 +60,26 @@ RequiredText = Annotated[str, Field(min_length=1)]
 # --------------------------------------------------------------------------
 # POST /services
 # --------------------------------------------------------------------------
+
+class ItemIn(BaseModel):
+    """One filter we supplied (Airtable task 5). The price is per piece, in full: 45000, never thousands."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    code: RequiredText = Field(description="products.code («Дотоод код»), from GET /products/filters")
+    quantity: int = Field(ge=1, le=50, strict=True, description="Pieces")
+    unit_price_mnt: int = Field(ge=0, le=MAX_UNIT_PRICE_MNT, strict=True, description="Required; 0 = free")
+
+
+def _check_items(items: list[ItemIn], price_mnt: int | None = None) -> int:
+    """Sum of the filters; ValueError for a code used twice or a total that is too high."""
+    if len({i.code for i in items}) != len(items):
+        raise ValueError("the same filter is listed twice")
+    filters_mnt = sum(i.quantity * i.unit_price_mnt for i in items)
+    if (price_mnt or 0) + filters_mnt > MAX_PRICE_MNT:
+        raise ValueError(f"service price + filters is over {MAX_PRICE_MNT}")
+    return filters_mnt
+
 
 class ServiceCreate(BaseModel):
     """Body of POST /services: one oil change, as entered by the oil changer.
@@ -105,9 +126,11 @@ class ServiceCreate(BaseModel):
     oil_changer: OptionalText = None
     photo_ref: OptionalText = None
 
-    # Task 9.16b: «Нийт үнэ (₮)», optional, whole tugrik. 0 = nothing owed («Төлсөн» at once).
+    # Task 9.16b: «Үйлчилгээний үнэ (₮)», optional, whole tugrik, WITHOUT filters (Airtable task 5).
     price_mnt: int | None = Field(default=None, ge=0, le=MAX_PRICE_MNT, strict=True,
-                                  description="Total price in MNT (whole number, 0-100 000 000); optional")
+                                  description="Service price in MNT without filters (whole number, 0-100 000 000); optional")
+    items: list[ItemIn] | None = Field(default=None, max_length=20, description="Filters we supplied; [] = none from "
+                                                                                "us; left out = not asked")
 
     # Airtable task 3 (migration 015): who pays. Partly paid = paid false.
     paid: bool = Field(default=False, description="true = the full price was paid now («Төлсөн»); needs price_mnt")
@@ -141,7 +164,8 @@ class ServiceCreate(BaseModel):
         problems = debt_problems(
             paid=self.paid, price_mnt=self.price_mnt, driver_phone=self.driver_phone, payer=self.payer,
             payer_company_id=self.payer_company_id, approved_by_name=self.approved_by_name,
-            approved_by_position=self.approved_by_position, approved_by_phone=self.approved_by_phone)
+            approved_by_position=self.approved_by_position, approved_by_phone=self.approved_by_phone,
+            filters_mnt=_check_items(self.items or [], self.price_mnt))
         if problems:
             raise ValueError(" ".join(problems))
         return self
@@ -165,6 +189,19 @@ class DestinationOut(BaseModel):
     name: str
     name_mn: str | None
     route_category: Route
+
+
+class ItemOut(BaseModel):
+    """One filter of a service."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    maker_code: str | None
+    name: str
+    quantity: int
+    unit_price_mnt: int
+    line_mnt: int = Field(description="quantity * unit_price_mnt")
 
 
 class ServiceOut(BaseModel):
@@ -192,13 +229,18 @@ class ServiceOut(BaseModel):
     # Task 9.16b (migration 013): manual payment, computed by the API when read (backend/api/payments.py
     # manual_status). Was the Artlab roll-up (9.6b-4); Artlab is not connected (D-139).
     payment_status: PaymentStatus | None = Field(
-        None, description="paid «Төлсөн» (paid_at set, or price 0) · unpaid «Авлага» («Авлага» pressed, or saved "
+        None, description="paid «Төлсөн» (paid_at set, or total 0) · unpaid «Авлага» («Авлага» pressed, or saved "
                           "PAYMENT_DUE_HOURS (24) h ago and not paid) · pending «Хүлээгдэж байна»; "
                           "null = saved before 9.16b (no payment status)")
-    amount_due: float | None = Field(None, description="= price_mnt while payment_status = unpaid (null without a price)")
+    amount_due: float | None = Field(None, description="= total_mnt while payment_status = unpaid (null = unknown)")
     match_confidence: MatchConfidence | None = Field(
         None, description="Artlab only (task 9.6b-4); always null while Artlab is not connected")
-    price_mnt: int | None = Field(None, description="Total price in MNT; null = no price entered")
+    price_mnt: int | None = Field(None, description="Service price in MNT, without filters; null = no price entered")
+    # Airtable task 5 (migration 016)
+    filters_supplied: bool | None = Field(None, description="Did we supply filters? null = saved before v0.26")
+    items: list[ItemOut] = Field(default=[], description="The filters, by name (none with quantity 0)")
+    filters_mnt: int = Field(0, description="Sum of the filters")
+    total_mnt: int | None = Field(None, description="price_mnt + filters_mnt; null = unknown, no service price")
     paid_at: datetime | None = Field(None, description="When «Төлсөн» was pressed")
     marked_unpaid_at: datetime | None = Field(None, description="When «Авлага» was pressed")
     unpaid_since: datetime | None = Field(
@@ -678,7 +720,7 @@ class PriceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     price_mnt: int | None = Field(ge=0, le=MAX_PRICE_MNT, strict=True,
-                                  description="Total price in MNT (whole number); null clears it")
+                                  description="Service price in MNT without filters (whole number); null clears it")
     driver_phone: OptionalText = Field(default=None, description="As in POST .../payment: when a price that was 0 "
                                                                  "becomes a debt")
 
@@ -688,6 +730,44 @@ class PriceIn(BaseModel):
         return _callable_phone(value)
 
 
+class ItemsIn(BaseModel):
+    """Body of PUT /services/{id}/items: the filters as they should be. [] = none were ours."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ItemIn] = Field(max_length=20)
+    driver_phone: OptionalText = Field(default=None, description="As in POST .../payment: when a free service "
+                                                                 "becomes a debt")
+
+    @field_validator("driver_phone")
+    @classmethod
+    def _phone_is_mongolian(cls, value: str | None) -> str | None:
+        return _callable_phone(value)
+
+    @model_validator(mode="after")
+    def _check(self) -> "ItemsIn":
+        _check_items(self.items)
+        return self
+
+
+class FilterOut(BaseModel):
+    """One filter of the picker."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    maker_code: str | None
+    name: str
+    filter_type: str | None
+
+
+class FiltersOut(BaseModel):
+    """GET /products/filters: our copy of the Airtable list."""
+
+    updated_at: datetime | None = Field(description="Last successful copy; null = never copied")
+    filters: list[FilterOut]
+
+
 class TruckReceivableOut(BaseModel):
     """One truck with «Авлага» services (GET /payments/receivables)."""
 
@@ -695,7 +775,7 @@ class TruckReceivableOut(BaseModel):
     identifier: str
     company_name: str
     services: int = Field(description="Its «Авлага» services")
-    amount_mnt: int = Field(description="Sum of their prices (a service without a price adds 0)")
+    amount_mnt: int = Field(description="Sum of their totals, filters included (unknown total = 0)")
     services_no_price: int = Field(description="Of these, services without a price")
     oldest_service_date: date
     oldest_unpaid_since: datetime
@@ -710,7 +790,7 @@ class ReceivablesOut(BaseModel):
     """GET /payments/receivables: every «Авлага» service, per truck (biggest amount first)."""
 
     due_hours: int = Field(description="PAYMENT_DUE_HOURS in force")
-    total_mnt: int = Field(description="Sum of prices of every «Авлага» service (no price = 0)")
+    total_mnt: int = Field(description="Sum of the totals of every «Авлага» service (unknown = 0)")
     count: int = Field(description="«Авлага» services, with or without a price")
     count_no_price: int = Field(description="«Авлага» services without a price («Үнэ оруулаагүй: N»)")
     total_trucks: int

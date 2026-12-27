@@ -18,13 +18,16 @@ Steps, all in ONE transaction (either everything is saved or nothing):
 6. task 9.15a: its Messenger ref code (the m.me link of its km-check SMS); none for mine trucks.
 7. Airtable task 3: not fully paid needs a driver phone, a paying company a running contract and an approver
    (schemas.ServiceCreate + backend/api/contracts.py); paid = true sets paid_at at once.
-8. task 9.16b: optional price_mnt; the answer carries the payment status («Хүлээгдэж байна», or
-   «Төлсөн» for price 0).
+8. Airtable task 5: the filters we supplied, each with its own price. Everything about money uses
+   total_mnt = price_mnt + filters.
+9. task 9.16b: optional price_mnt; the answer carries the payment status («Хүлээгдэж байна», or
+   «Төлсөн» for total 0).
 
 Task 9.16b, manual payment (migration 013, plan docs/archive/plans/9.16b_plan.md):
 POST /services/{id}/payment   «Төлсөн» (paid) · «Авлага» (unpaid) · «Буцаах» (undo_paid)
-PUT  /services/{id}/price     change / clear the price after saving (PM Q2)
-Both answer the updated service; the status itself is computed (backend/api/payments.py manual_status).
+PUT  /services/{id}/price     change / clear the service price after saving (PM Q2)
+PUT  /services/{id}/items     correct the filters after saving (Airtable task 5)
+All answer the updated service; the status itself is computed (backend/api/payments.py manual_status).
 """
 
 from collections.abc import Sequence
@@ -41,14 +44,16 @@ from backend.api.contracts import contract_runs
 from backend.api.config import oil_interval_km, payment_due_hours
 from backend.api.db import get_session
 from backend.api.history import service_reading, service_records
+from backend.api.items import save_items, unknown_codes
 from backend.api.matching import clean_company_name, company_key, fleet_no_key
 from backend.api.messenger.refs import add_ref
 from backend.api.models import Company, Destination, ServiceRecord, Vehicle
 from backend.api.payments import MANUAL_PAID
 from backend.api.routers.vehicles import service_out
-from backend.api.schemas import PaymentIn, PriceIn, ServiceCreate, ServiceCreated, ServiceOut
-from backend.common.input_checks import (NO_CONTRACT, PAID_NEEDS_PRICE, PHONE_NEEDED, PRICE_NEEDED, clean_plate,
-                                         is_debt, odometer_problem)
+from backend.api.schemas import (MAX_PRICE_MNT, ItemsIn, PaymentIn, PriceIn, ServiceCreate, ServiceCreated,
+                                 ServiceOut)
+from backend.common.input_checks import (NO_CONTRACT, PAID_AMOUNT_CHANGES, PAID_NEEDS_PRICE, PHONE_NEEDED, PRICE_NEEDED,
+                                         UNKNOWN_FILTER, clean_plate, is_debt, odometer_problem, total_amount)
 from backend.common.plates import normalize_plate
 
 router = APIRouter(tags=["services"])
@@ -203,6 +208,8 @@ def create_service(
 
     if body.payer == "company" and not contract_runs(session.get(Company, body.payer_company_id), today):
         raise unprocessable(NO_CONTRACT)
+    if unknown_codes(session, body.items or []):
+        raise unprocessable(UNKNOWN_FILTER)
 
     route = resolve_route(session, body)
     vehicle = find_vehicle(session, body)
@@ -246,6 +253,8 @@ def create_service(
         approved_by_position=body.approved_by_position,
         approved_by_phone=body.approved_by_phone,
     )
+    if body.items is not None:  # None = not asked: filters_supplied stays empty
+        save_items(session, record, body.items)
     session.add(record)
     try:
         session.flush()  # the service's id, for its 'service' reading (9.14a)
@@ -284,12 +293,22 @@ def tracked_service(session: Session, service_id: int) -> ServiceRecord:
     return record
 
 
+def new_total(record: ServiceRecord) -> int | None:
+    """The total as it will be saved (record.total_mnt is still the old one until PostgreSQL has it)."""
+    return total_amount(record.price_mnt, record.filters_mnt)
+
+
+def reject_too_much(record: ServiceRecord) -> None:
+    if (new_total(record) or 0) > MAX_PRICE_MNT:
+        raise unprocessable(f"service price + filters is over {MAX_PRICE_MNT}")
+
+
 def keep_reachable(record: ServiceRecord, driver_phone: str | None) -> None:
     """Airtable task 3: a change after saving must not leave a debt without a phone. The phone sent with it
     is saved when the service has none. 422 phone_needed otherwise. Services saved before task 3 are free."""
     if record.driver_phone is None:
         record.driver_phone = driver_phone
-    if record.payer is not None and record.driver_phone is None and is_debt(record.paid_at is not None, record.price_mnt):
+    if record.payer is not None and record.driver_phone is None and is_debt(record.paid_at is not None, new_total(record)):
         raise unprocessable({"code": "phone_needed", "message": PHONE_NEEDED})
 
 
@@ -308,10 +327,10 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
     - unpaid: marked_unpaid_at = now (kept if already set) and paid_at cleared (corrects a «Төлсөн»)
     - undo_paid: paid_at cleared; the rule decides again (pending, or «Авлага» after 24 h)
     A new service without a price cannot be paid -> 422 price_needed (set the price first).
-    Price 0 = nothing owed, always «Төлсөн»: unpaid / undo_paid -> 409 (change the price first).
+    Total 0 = nothing owed, always «Төлсөн»: unpaid / undo_paid -> 409 (change the price first).
     """
     record = tracked_service(session, service_id)
-    if record.price_mnt == 0 and body.action != MANUAL_PAID:
+    if record.total_mnt == 0 and body.action != MANUAL_PAID:
         raise HTTPException(status.HTTP_409_CONFLICT, {
             "code": "price_zero",
             "message": "Үнэ 0₮: төлөх зүйлгүй. Эхлээд үнээ засна уу (nothing owed; change the price first)"})
@@ -331,11 +350,34 @@ def set_payment(service_id: int, body: PaymentIn, session: SessionDep, now: NowD
 
 @router.put("/services/{service_id}/price", response_model=ServiceOut)
 def set_price(service_id: int, body: PriceIn, session: SessionDep, now: NowDep) -> ServiceOut:
-    """Change the price after saving (PM Q2). null clears it. Clicks are kept: a paid service stays paid;
-    price 0 makes it «Төлсөн» (nothing owed). The price of a paid new service cannot be cleared."""
+    """Change the service price after saving (PM Q2). null clears it. Clicks are kept: a paid service stays paid;
+    total 0 makes it «Төлсөн» (nothing owed). The price of a paid new service cannot be cleared."""
     record = tracked_service(session, service_id)
     record.price_mnt = body.price_mnt
+    reject_too_much(record)
     paid_has_price(record, PAID_NEEDS_PRICE)
+    keep_reachable(record, body.driver_phone)
+    session.commit()
+    session.refresh(record)
+    return service_out(record, now, payment_due_hours())
+
+
+@router.put("/services/{service_id}/items", response_model=ServiceOut)
+def set_items(service_id: int, body: ItemsIn, session: SessionDep, now: NowDep) -> ServiceOut:
+    """Correct the filters after saving (Airtable task 5); [] = none were ours. A filter that is taken off is kept
+    with quantity 0. 409 no_filters: saved before filters were asked (old services keep their amount).
+    422 paid_amount: a paid service would cost something else, so «Буцаах» comes first."""
+    record = tracked_service(session, service_id)
+    if record.filters_supplied is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "no_filters", "message": "Энэ үйлчилгээ фильтрийн бүртгэлээс өмнө хадгалагдсан"})
+    if unknown_codes(session, body.items):
+        raise unprocessable(UNKNOWN_FILTER)
+    before = record.filters_mnt
+    save_items(session, record, body.items)
+    if record.paid_at is not None and record.filters_mnt != before:
+        raise unprocessable({"code": "paid_amount", "message": PAID_AMOUNT_CHANGES})
+    reject_too_much(record)
     keep_reachable(record, body.driver_phone)
     session.commit()
     session.refresh(record)

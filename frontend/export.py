@@ -23,7 +23,8 @@ HEADER_ROW = 4  # rows 1–2: title + filters, row 3 empty
 DATE_COLUMN = "Огноо"
 WIDTHS = {"Огноо": 12, "Дугаар": 12, "Компани": 26, "Маршрут": 18, "Тос": 10, "Литр": 7,
           "Гүйлт (км)": 12, "Моторын цаг": 12, logic.TARGET_COLUMN: 20, "Жолооч": 18, "Утас": 12,
-          logic.PRICE_COLUMN: 12, logic.PAYMENT_COLUMN: 16}  # 9.16b
+          logic.PRICE_COLUMN: 20, logic.FILTERS_COLUMN: 30, logic.FILTERS_PRICE_COLUMN: 18, logic.TOTAL_COLUMN: 14,
+          logic.PAYMENT_COLUMN: 16}  # 9.16b, Airtable task 5
 
 
 def file_name(today: date) -> str:
@@ -66,7 +67,8 @@ def search_workbook(vehicles: list[dict], today: date, filters_text: str) -> byt
                 cell.number_format = "yyyy-mm-dd"
             else:
                 cell = put(ws, i, j, value)
-                if name in ("Гүйлт (км)", logic.TARGET_COLUMN, logic.PRICE_COLUMN):
+                if name in ("Гүйлт (км)", logic.TARGET_COLUMN, logic.PRICE_COLUMN, logic.FILTERS_PRICE_COLUMN,
+                            logic.TOTAL_COLUMN):
                     cell.number_format = "#,##0"
                 elif name == "Моторын цаг":
                     cell.number_format = "#,##0.0"  # NUMERIC(8,1) in the database

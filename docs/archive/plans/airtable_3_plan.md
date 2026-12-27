@@ -1,7 +1,7 @@
 # Airtable task 3: debt rules (who pays, and how we reach them) — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: approved and built on 2026-12-27, not merged, not deployed. "Changes after approval" below wins over the
+> STATUS: deployed on 2026-12-27 (PR #4, server on `b046cb3`). "Changes after approval" below wins over the
 > older text of this plan. Deploy steps: docs/deploy.md section 17. Branch `airtable-3-debt-rules`, from `main` @ `0459abd`.
 
 **Goal:** Nobody can save a new unpaid service without a phone to call, and a company can only owe money if it

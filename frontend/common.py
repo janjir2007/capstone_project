@@ -24,7 +24,7 @@ import streamlit as st
 from PIL import Image, UnidentifiedImageError  # pillow: installed with streamlit
 
 from backend.common.input_checks import PHONE_WRONG, PRICE_NEEDED
-from frontend import api_client, auth, logic
+from frontend import api_client, auth, filters, logic
 
 # Folder is "views", NOT "pages": Streamlit auto-runs a folder named pages/
 # in legacy mode, which skips app.py (sys.path setup and the login gate) when
@@ -117,6 +117,9 @@ h2, h3 {font-size: 14px !important; font-weight: 600 !important; color: var(--mu
 .sub-note {font-size: 13px; color: var(--muted); margin-top: -8px;}
 .warn-note {font-size: 13px; font-weight: 500; color: #A05A00;}
 .pay-line {font-size: 16px; font-weight: 600; color: var(--ink);}  /* who pays and how much, above «Хадгалах» */
+.flt-name {font-size: 15px; font-weight: 600; color: var(--ink); margin-top: 4px;}  /* a chosen filter */
+.flt-sum, .flt-split {font-size: 14px; color: var(--ink2);}
+[class*="st-key-flt_row_"] {flex-wrap: nowrap !important; gap: 8px !important;}
 .price-big {font-size: 28px; font-weight: 700; color: var(--ink);}  /* the typed price, so a missing 000 is seen */
 
 /* buttons: primary 54 px, radius 16, soft blue glow; secondary grey; tertiary = text link */
@@ -148,12 +151,14 @@ a.logout:hover {color: var(--pri-dark);}
 [data-testid="stButtonGroup"] button p {font-size: 15px; font-weight: 500;}
 [data-testid="stButtonGroup"] button[aria-checked="true"] {background: var(--pri) !important; color: #fff !important;}
 /* oil grade = segmented control: grey track, selected segment white */
-.st-key-f_oil_choice, .st-key-f_oil_choice [data-testid="stButtonGroup"], .st-key-f_oil_choice div:has(> button) {width: 100% !important; max-width: none !important;}
-.st-key-f_oil_choice div:has(> button) {display: flex; background: var(--fill); border-radius: 14px; padding: 4px; gap: 0 !important;}
-.st-key-f_oil_choice button {flex: 1 1 0; min-width: 0; padding: 4px 2px !important; min-height: 44px; border-radius: 11px !important; background: transparent !important; color: var(--ink2) !important;}
-.st-key-f_oil_choice button[aria-checked="true"] {background: #fff !important; color: var(--ink) !important; box-shadow: 0 1px 3px rgba(16,24,40,.12);}
-.st-key-f_oil_choice button[aria-checked="true"] p {font-weight: 600;}
-.st-key-f_oil_choice button p, .st-key-f_oil_choice button div {overflow: visible !important; text-overflow: clip !important; white-space: nowrap;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]), :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) [data-testid="stButtonGroup"], :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) div:has(> button) {width: 100% !important; max-width: none !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) div:has(> button) {display: flex; background: var(--fill); border-radius: 14px; padding: 4px; gap: 0 !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button {flex: 1 1 0; min-width: 0; padding: 4px 2px !important; min-height: 44px; border-radius: 11px !important; background: transparent !important; color: var(--ink2) !important;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button[aria-checked="true"] {background: #fff !important; color: var(--ink) !important; box-shadow: 0 1px 3px rgba(16,24,40,.12);}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button[aria-checked="true"] p {font-weight: 600;}
+:is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button p, :is(.st-key-f_oil_choice, [class*="st-key-flt_choice_"]) button div {overflow: visible !important; text-overflow: clip !important; white-space: nowrap;}
+[class*="st-key-flt_choice_"] button {flex: 1 1 auto;}  /* Airtable task 5: the long answer gets more room */
+[data-testid="stMultiSelect"] input:focus-visible {outline: none !important;}  /* the whole field shows the focus */
 /* liters: label left, stepper right */
 .st-key-liters_row {align-items: center !important;}
 .st-key-f_liters [data-testid="stNumberInputContainer"] {background: var(--fill); padding: 4px; height: 56px;}
@@ -709,12 +714,12 @@ def payment_pill_html(service: dict) -> str:
     if badge is None:
         return ""
     label, fg, bg = badge
-    price = service.get("price_mnt")
-    if price is None:
-        price = service.get("amount_due")  # Artlab-era answers (9.6b-5) had only amount_due
+    amount = logic.badge_amount(service)
+    if not amount and service.get("amount_due") is not None:
+        amount = logic.money_text(service["amount_due"])  # Artlab-era answers (9.6b-5) had only amount_due
     text = html.escape(label)
-    if price is not None:  # the amount never splits across lines («85 000₮» with a no-break space)
-        text += " · " + html.escape(logic.money_text(price)).replace(" ", "\u00a0")
+    if amount:  # the amount never splits across lines («85 000₮» with a no-break space)
+        text += " · " + html.escape(amount).replace(" ", "\u00a0")
     return f'<span class="pill-st pay" style="color:{fg};background:{bg}">{text}</span>'
 
 
@@ -723,6 +728,12 @@ def company_payer_html(service: dict) -> str:
     if service.get("payer") != "company":
         return ""
     return f'<div class="s">{html.escape(logic.payer_text(service))}</div>'
+
+
+def filters_html(service: dict) -> str:
+    """Airtable task 5: the filters from us, one small line; '' when there are none."""
+    text = logic.supplied_text(service)
+    return f'<div class="s">Фильтр: {html.escape(text)}</div>' if text else ""
 
 
 def render_history(history: list[dict]) -> None:
@@ -736,7 +747,7 @@ def render_history(history: list[dict]) -> None:
         rows = "".join(
             f'<div><div class="h"><span class="d">{html.escape(s.get("service_date", ""))}</span>'
             f'<span class="km">{html.escape(logic.service_meter_text(s))}</span></div>'
-            f'<div class="s">{html.escape(_history_sub(s))}</div>{payment_pill_html(s)}{company_payer_html(s)}</div>'
+            f'<div class="s">{html.escape(_history_sub(s))}</div>{filters_html(s)}{payment_pill_html(s)}{company_payer_html(s)}</div>'
             for s in history
         )
         html_block(f'<div class="tl">{rows}</div>')
@@ -749,7 +760,9 @@ PAY_UNDO = "pay_undo"    # service id whose «Буцаах» waits for «Тий�
 PAY_EDIT = "pay_edit"    # service id whose price field is open
 PAY_FIRST = "pay_first"  # service id whose «Төлсөн» waits for that price
 PAY_TYPED = "pay_typed"  # True = that field was edited since it was opened
-PAY_PHONE = "pay_phone"  # Airtable task 3: {id, where, action or price}: waits for the driver's phone
+PAY_PHONE = "pay_phone"  # Airtable task 3: {id, where, action, price or items}: waits for the driver's phone
+PAY_FILTERS = "pay_filters"          # Airtable task 5: service id whose filters are being corrected
+PAY_FILTERS_ASK = "pay_filters_ask"  # its open «Нэг ширхэг нь … зөв үү?»
 PAY_ASK = "pay_ask"      # the open «Үнэ … зөв үү?» of that field (logic.price_question + where)
 
 
@@ -782,6 +795,8 @@ def on_phone_save(where: str) -> None:
         _pay_say(where, "error", PHONE_WRONG)
     elif "action" in waiting:
         on_payment(waiting["id"], waiting["action"], where, phone)
+    elif "items" in waiting:
+        _send_filters(waiting["id"], where, waiting["items"], phone)
     else:
         _send_price(waiting["id"], where, waiting["price"], phone)
 
@@ -811,7 +826,8 @@ def on_price_first(service_id: int, where: str) -> None:
 
 
 def on_price_close() -> None:
-    for key in (PAY_EDIT, PAY_ASK, PAY_TYPED, PAY_FIRST):
+    """Close the open price field or the filters: only one of them is open at a time."""
+    for key in (PAY_EDIT, PAY_ASK, PAY_TYPED, PAY_FIRST, PAY_FILTERS, PAY_FILTERS_ASK):
         st.session_state.pop(key, None)
 
 
@@ -842,29 +858,29 @@ def price_total(typed: int | None) -> int | None:
     return logic.service_total(typed) if st.session_state.get(PAY_TYPED) else typed
 
 
-def on_price_save(service_id: int, where: str, kept: int | None = None) -> bool:
-    """PUT /services/{id}/price; True = saved. An empty field clears the price. A typed total of
+def on_price_save(service_id: int, where: str, kept: int | None = None) -> dict | None:
+    """PUT /services/{id}/price; the saved service, or None when nothing was saved. An empty field clears the price. A typed total of
     10 000-99 999 is asked about first; ``kept`` = that number, confirmed with «Тийм, 85 000₮»."""
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if error:
         _pay_say(where, "error", error)
-        return False
+        return None
     low = logic.price_question(value) if st.session_state.get(PAY_TYPED) else None
     if low and value != kept:
         st.session_state[PAY_ASK] = {**low, "where": where}
-        return False
+        return None
     return _send_price(service_id, where, price_total(value))
 
 
 def save_first_price(service_id: int, where: str, kept: int | None = None) -> int | None:
-    """Save the price that «Төлсөн» waits for. The amount saved (0 = free, already «Төлсөн»), or None when
+    """Save the price that «Төлсөн» waits for. What is owed now, with the filters (0 = free, already «Төлсөн»), or None when
     nothing was saved: empty, not a number, a question is open, or the API refused."""
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if value is None and not error:
         _pay_say(where, "error", PRICE_NEEDED)
         return None
-    total = price_total(value)  # before saving: that closes the field
-    return total if on_price_save(service_id, where, kept) else None
+    saved = on_price_save(service_id, where, kept)
+    return logic.amount_owed(saved) if saved else None
 
 
 def on_price_then_paid(service_id: int, where: str, kept: int | None = None) -> None:
@@ -873,19 +889,86 @@ def on_price_then_paid(service_id: int, where: str, kept: int | None = None) -> 
         on_payment(service_id, "paid", where)
 
 
-def _send_price(service_id: int, where: str, value: int | None, phone: str | None = None) -> bool:
-    """PUT the full amount (already converted); True = saved."""
+def _send_price(service_id: int, where: str, value: int | None, phone: str | None = None) -> dict | None:
+    """PUT the full amount (already converted); the saved service, None = refused."""
     st.session_state.pop(PAY_PHONE, None)
     try:
-        api_client.set_price(service_id, value, phone)
+        saved = api_client.set_price(service_id, value, phone)
     except api_client.ApiError as exc:
         if logic.phone_is_needed(exc.status, exc.detail):  # 0₮ became a debt
             st.session_state[PAY_PHONE] = {"id": service_id, "where": where, "price": value}
         _pay_say(where, "error", logic.payment_error_text(exc.status, exc.detail))
-        return False
+        return None
     on_price_close()
     _pay_say(where, "success", "Үнийг хадгаллаа." if value is not None else "Үнийг арилгалаа.")
-    return True
+    return saved
+
+
+# --- Airtable task 5: «Фильтр засах» ---------------------------------------------------------
+
+def on_filters_open(service: dict, where: str) -> None:
+    on_price_close()
+    filters.load(where, service)
+    st.session_state[PAY_FILTERS] = service["id"]
+
+
+def on_filters_save(service_id: int, where: str) -> None:
+    """Check, ask about a price of 1-999₮, then PUT /services/{id}/items."""
+    st.session_state.pop(PAY_FILTERS_ASK, None)
+    answers = filters.read(where)
+    items, errors = logic.filter_items(answers["filter_choice"], answers["filter_rows"])
+    if errors:
+        _pay_say(where, "error", " ".join(errors))
+        return
+    ask = filters.question(where)
+    if ask:
+        st.session_state[PAY_FILTERS_ASK] = ask
+        return
+    _send_filters(service_id, where, items)
+
+
+def on_filter_price_ok(service_id: int, where: str, code: str, price: int) -> None:
+    """«Тийм, 45₮»."""
+    filters.confirm(where, code, price)
+    on_filters_save(service_id, where)
+
+
+def on_filter_price_fix() -> None:
+    st.session_state.pop(PAY_FILTERS_ASK, None)
+
+
+def _send_filters(service_id: int, where: str, items: list[dict], phone: str | None = None) -> None:
+    st.session_state.pop(PAY_PHONE, None)
+    try:
+        api_client.set_filters(service_id, items, phone)
+    except api_client.ApiError as exc:
+        if logic.phone_is_needed(exc.status, exc.detail):  # a free job became a debt
+            st.session_state[PAY_PHONE] = {"id": service_id, "where": where, "items": items}
+        _pay_say(where, "error", logic.payment_error_text(exc.status, exc.detail))
+        return
+    on_price_close()
+    _pay_say(where, "success", "Фильтрийг хадгаллаа.")
+
+
+def filters_editor(service: dict, where: str) -> None:
+    """The open «Фильтр засах» with the new total, «Болих» / «Хадгалах» or its question."""
+    sid = service["id"]
+    if f"flt_choice_{where}" not in st.session_state:  # Streamlit forgets fields that were not on the screen
+        filters.load(where, service)
+    filters.draw(where)
+    answers = filters.read(where)
+    filters.total_block(service.get("price_mnt"), logic.filters_sum(answers["filter_choice"], answers["filter_rows"]))
+    ask = st.session_state.get(PAY_FILTERS_ASK)
+    if ask and ask == filters.question(where):  # dropped when the price was edited meanwhile
+        st.warning(ask["text"])
+        st.button("Үнэ засах", key=f"pay_flt_fix_{where}", type="primary", width="stretch", on_click=on_filter_price_fix)
+        st.button(ask["yes"], key=f"pay_flt_ok_{where}", width="stretch", on_click=on_filter_price_ok,
+                  args=(sid, where, ask["code"], ask["value"]))
+        return
+    with st.container(horizontal=True, key=f"pay_btns_flt_{where}"):
+        st.button("Болих", key=f"pay_flt_cancel_{where}", width="stretch", on_click=on_price_close)
+        st.button("Хадгалах", key=f"pay_flt_save_{where}", type="primary", width="stretch",
+                  on_click=on_filters_save, args=(sid, where))
 
 
 def show_pay_message(where: str) -> None:
@@ -896,16 +979,19 @@ def show_pay_message(where: str) -> None:
         getattr(st, msg[1])(msg[2])
 
 
-def price_field(sid: int, where: str, save: Callable[..., Any], first: bool = False) -> None:
+def price_field(sid: int, where: str, save: Callable[..., Any], first: bool = False, filters_mnt: int = 0) -> None:
     """The open price field with «Болих» / «Хадгалах», or its «Үнэ … зөв үү?». ``save`` is called with
-    (sid, where[, confirmed number]). ``first`` = «Төлсөн» waits for this price, so it cannot stay empty."""
-    st.text_input("Нийт үнэ (₮)", key=f"pay_price_{where}", placeholder=logic.PRICE_HINT, live="100ms",
+    (sid, where[, confirmed number]). ``first`` = «Төлсөн» waits for this price, so it cannot stay empty.
+    ``filters_mnt`` = the service's filters, to show the total they make together."""
+    st.text_input(logic.SERVICE_PRICE_LABEL, key=f"pay_price_{where}", placeholder=logic.PRICE_HINT, live="100ms",
                   on_change=on_price_typed, help=None if first else "Хоосон бол үнийг арилгана.")
+    html_block(f'<div class="sub-note">{logic.SERVICE_PRICE_NOTE}</div>')
     value, error = logic.parse_price(st.session_state.get(f"pay_price_{where}"))
     if error:
         html_block(f'<div class="warn-note">{html.escape(error)}</div>')
     elif value is not None:
         html_block(f'<div class="price-big">{logic.money_text(price_total(value))}</div>')
+        filters.total_block(price_total(value), filters_mnt)
     if first:
         html_block(f'<div class="sub-note" style="margin-top:0">{html.escape(logic.PRICE_THEN_PAID)}</div>')
     ask = open_price_question(where)
@@ -940,7 +1026,8 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
     with st.container(key=f"{'card_' if boxed else ''}pay_{where}_box"):
         if msg:
             getattr(st, msg[1])(msg[2])
-        note = f'<div class="note">{html.escape(view["note"])}</div>' if view["note"] else ""
+        note = "".join(f'<div class="note">{html.escape(line)}</div>'
+                       for line in (view["split"], view["filters"], view["note"]) if line)
         who = logic.payer_text(service) if view["status"] != "paid" or service.get("payer") == "company" else ""
         note += f'<div class="note">{html.escape(who)}</div>' if who else ""
         html_block(f'<div class="payb"><div class="top"><span class="pill-st" style="color:{view["fg"]};'
@@ -973,9 +1060,15 @@ def payment_panel(service: dict | None, where: str, due_hours: int = 24, boxed: 
                                   type="primary" if action == "paid" else "secondary",
                                   on_click=on_payment, args=(sid, action, where))
         if st.session_state.get(PAY_EDIT) == sid:
-            price_field(sid, where, on_price_then_paid if first else on_price_save, first)
+            price_field(sid, where, on_price_then_paid if first else on_price_save, first,
+                        service.get("filters_mnt") or 0)
+        elif st.session_state.get(PAY_FILTERS) == sid:
+            filters_editor(service, where)
         else:
             st.button("Үнэ засах" if service.get("price_mnt") is not None else "Үнэ оруулах",
                       key=f"pay_price_open_{where}", type="tertiary", icon=":material/edit:",
                       on_click=on_price_open, args=(sid, where, service.get("price_mnt")))
+            if service.get("filters_supplied") is not None:  # not for a service saved before Airtable task 5
+                st.button("Фильтр засах", key=f"pay_flt_open_{where}", type="tertiary", icon=":material/edit:",
+                          on_click=on_filters_open, args=(service, where))
     return True

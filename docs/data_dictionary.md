@@ -1,6 +1,6 @@
 # Data Dictionary — Oil Change Predictor
 
-- **Version:** 0.10 (Airtable task 3) · **Owner:** Data Engineer · **Date:** 2026-12-27
+- **Version:** 0.11 (Airtable task 5) · **Owner:** Data Engineer · **Date:** 2026-12-27
 - **Schema file:** [`backend/database/schema.sql`](../backend/database/schema.sql) (PostgreSQL 16)
   + migrations in [`backend/database/migrations/`](../backend/database/migrations/) (§8)
 - **This file is a contract.** Backend (SQLAlchemy models), ML (features) and
@@ -135,7 +135,7 @@ erDiagram
 | `created_at` | TIMESTAMPTZ | no | Asia/Ulaanbaatar | default `now()`; differs from `service_date` for late entries | system |
 | `interval_km` | INTEGER | yes | km | > 0. The `OIL_INTERVAL_KM` in force when the service was saved (12000 since task 9.14a; services saved before: 15000, migration 010 backfill). NULL for mine trucks. *Migration 010* | API |
 | `target_km` | INTEGER | yes | km | `odometer_km` + `interval_km`; both set or both NULL (CHECK). Stored, so changing the setting never moves an old target. *Migration 010* | API |
-| `price_mnt` | INTEGER | yes | MNT | ≥ 0 (CHECK). «Нийт үнэ (₮)», optional on the form; NULL = no price. 0 = nothing owed (status «Төлсөн»). *Migration 013* | user |
+| `price_mnt` | INTEGER | yes | MNT | ≥ 0 (CHECK). «Үйлчилгээний үнэ (₮)», the service only, without filters (since 016); optional; NULL = no price. *Migration 013* | user |
 | `paid_at` | TIMESTAMPTZ | yes | | When «Төлсөн» was pressed; «Буцаах» clears it. *Migration 013* | API |
 | `marked_unpaid_at` | TIMESTAMPTZ | yes | | When «Авлага» was pressed. *Migration 013* | API |
 | `payment_tracked` | BOOLEAN | no | | false = saved before migration 013 (no payment status); default true for every new row. The status (paid / unpaid / pending) is NOT stored: the API computes it when read (`backend/api/payments.py`, `PAYMENT_DUE_HOURS`). *Migration 013* | DB default |
@@ -143,6 +143,9 @@ erDiagram
 | `payer_company_id` | BIGINT | yes | | FK → `companies.id`; only and always with `payer` = `company`. *Migration 015* | app |
 | `approved_by_name`, `approved_by_position` | TEXT | yes | | who approved it at the paying company; not blank; only and always with `company`. **Personal data**. *Migration 015* | app |
 | `approved_by_phone` | TEXT | yes | 8 digits | as above. **Personal data**. *Migration 015* | app |
+| `filters_supplied` | BOOLEAN | yes | | were filters ours? **NULL = saved before migration 016** (not asked; no filters can be added). *Migration 016* | app |
+| `filters_mnt` | INTEGER | no | MNT | ≥ 0, default 0. Sum of the lines in `service_items`; written only by `backend/api/items.py`. *Migration 016* | API |
+| `total_mnt` | INTEGER | yes | MNT | **generated**: `price_mnt` + `filters_mnt` = the amount owed. NULL without a price. 0 = nothing owed («Төлсөн»). *Migration 016* | DB |
 
 Driver + phone are stored here, not on the vehicle, because drivers change between trips (D-004).
 
@@ -263,6 +266,30 @@ One row per `backend.tools.fix_payer … --yes`. **Personal data** (phones and n
 | `before`, `after` | JSONB | no | `payer`, `payer_company_id`, `approved_by_*`, `driver_phone` |
 | `changed_at` | TIMESTAMPTZ | no | default `now()` |
 
+### 2.10 `products` — our copy of the Airtable product list (migration 016, Airtable task 5)
+
+Only filters so far. Copied daily by `backend/airtable/products.py`; never typed by hand. A product that leaves the
+list becomes `active` = false, it is not deleted: old services point at it.
+
+| Column | Type | Null | Rule |
+|---|---|---|---|
+| `code` | TEXT | no | primary key, «Дотоод код», e.g. `FLT-901` |
+| `maker_code` | TEXT | yes | «Код», printed on the filter |
+| `name`, `category` | TEXT | no | «Нэр», «Ангилал» (`Фильтр`) |
+| `filter_type` | TEXT | yes | «Фильтрийн төрөл» |
+| `airtable_id` | TEXT | no | Airtable's record id |
+| `active` | BOOLEAN | no | false = no longer in the list, not offered on the form |
+| `updated_at` | TIMESTAMPTZ | no | last copy |
+
+### 2.11 `service_items` — filters we supplied at a service (migration 016, Airtable task 5)
+
+| Column | Type | Null | Rule |
+|---|---|---|---|
+| `service_id` | BIGINT | no | FK → `service_records.id`; key together with `product_code` |
+| `product_code` | TEXT | no | FK → `products.code` |
+| `quantity` | INTEGER | no | ≥ 0. **0 = taken off by a correction**; the row is never deleted |
+| `unit_price_mnt` | INTEGER | no | ≥ 0, price of ONE piece in full; 0 = free |
+
 ## 3. Computed objects (not stored)
 
 ### `v_vehicle_service_summary` (view)
@@ -315,7 +342,7 @@ Segment rules (checked top to bottom, first match wins):
 | Fleet number unique per company | `vehicles_fleet_no_per_company_uq` | UniqueViolation |
 | km or engine hours present | `service_records_has_meter` | CheckViolation |
 | broken odometer has no km · replaced one has a km (014) | `service_records_broken_has_no_km`, `service_records_replaced_has_km` | CheckViolation |
-| a debt has a driver phone (015; not for `payer` NULL) | `service_records_debt_has_phone` | CheckViolation |
+| a debt has a driver phone (015; since 016 on `total_mnt`; not for `payer` NULL) | `service_records_debt_has_phone` | CheckViolation |
 | paying company = company + all three approver fields; otherwise none of them (015) | `service_records_company_payer` | CheckViolation |
 | Phone = 8 digits | column CHECKs | CheckViolation |
 | Route in the 5 values | column CHECK | CheckViolation |
@@ -368,6 +395,7 @@ databases use synthetic rows only.
 | 0.8 | 2026-11-11 | Task 9.16b-2, migration 013: `service_records.price_mnt`, `paid_at`, `marked_unpaid_at`, `payment_tracked` (manual payment; status computed by the API) |
 | 0.9 | 2026-12-27 | Airtable task 2, migration 014: `service_records.odometer_broken`, `odometer_replaced`; `service_records_has_meter` also accepts a broken odometer |
 | 0.10 | 2026-12-27 | Airtable task 3, migration 015: `companies.has_contract`, `contract_end`; `service_records.payer`, `payer_company_id`, `approved_by_*` + two rules; table `payer_changes` |
+| 0.11 | 2026-12-27 | Airtable task 5, migration 016: tables `products`, `service_items`; `service_records.filters_supplied`, `filters_mnt`, `total_mnt`; `price_mnt` is now the service without filters |
 
 ## 8. Migrations
 
@@ -395,6 +423,7 @@ A second run changes nothing. `--dry-run` lists what would run. A database migra
 | 013 | `013_service_payment.up.sql` / `.down.sql` | Task 9.16b: `service_records.price_mnt` (CHECK ≥ 0), `paid_at`, `marked_unpaid_at`, `payment_tracked` (existing rows false, new rows true) + partial index `service_records_not_paid_idx`. Down drops them (prices and clicks lost). Tested by `tests/test_migration_013.py` (up → down → up, old rows untracked, CHECK) |
 | 014 | `014_odometer_flags.up.sql` / `.down.sql` | Airtable task 2: `odometer_broken`, `odometer_replaced` + their rules. Down keeps every service and remembers the ticks in `odometer_flags_undo`; up again restores them |
 | 015 | `015_debt_rules.up.sql` / `.down.sql` | Airtable task 3: contracts, payer, approver, `payer_changes` + two rules. Existing services keep `payer` NULL. Down keeps every service and remembers payers and contracts in `debt_rules_undo`, `company_contracts_undo`; up again restores them |
+| 016 | `016_service_filters.up.sql` / `.down.sql` | Airtable task 5: filters with their own price, total. Existing services: filters 0, total = old price. Down keeps every service, puts the total into `price_mnt` and remembers the filters in `service_filters_undo`; up again takes them out once |
 
 - **New dev DB** (`docker compose down -v && docker compose up -d db`): docker-compose runs
   only `schema.sql` (same as production, task 7.2); then

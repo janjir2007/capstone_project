@@ -1070,7 +1070,8 @@ service_records s ON s.id = u.service_id JOIN vehicles v ON v.id = s.vehicle_id 
 
 ## 17. Airtable task 3: debt rules, contracts, wrong payer (migration 015)
 
-**Not deployed yet.** Same rules as section 16: one step at a time, stop if a result differs, not 03:00-04:00.
+**Done on 2026-12-27:** server on `b046cb3`, 64 services unchanged. Still open: step 7, no contract company was added yet.
+The steps stay here for going back. Same rules as section 16: one step at a time, stop if a result differs, not 03:00-04:00.
 `<...>` are placeholders: never write a real login, plate, phone or company in this file.
 
 **1. Look first** (only reads)
@@ -1182,3 +1183,138 @@ stays. The old app shows a company's debt as the truck's debt; the payers, appro
 `debt_rules_undo` and `company_contracts_undo`.
 
 **Forward again:** `git checkout main`, then steps 4 to 6. Migration 015 puts the payers and contracts back.
+
+## 18. Airtable task 5: filters, filter list from Airtable (migration 016)
+
+**Not done yet.** Same rules as sections 16 and 17: one step at a time, stop if a result differs, not 03:00-04:00 and not
+07:30. `<...>` are placeholders: never write a real token, base ID, plate or phone in this file.
+
+**1. Create the token** (on the computer, in Airtable)
+
+1. Open https://airtable.com/create/tokens → «Create new token». Name: `oil app read only`.
+2. Scopes: add **only** `data.records:read`. Nothing with `write`.
+3. Access: add **only** the base «ГЭ CRM V2», not "all workspaces".
+4. Create it. It is shown once: keep the page open until step 2 is done. Not in a chat, a photo or a note.
+
+The base ID is in the address bar when the base is open: the part that starts with `app`, up to the next `/`.
+Undo, or somebody saw the token: delete it on the same page and create a new one.
+
+**2. Put both into the server's `.env`**
+
+```bash
+cd ~/oil-change-predictor
+alias dc='docker compose -f docker-compose.prod.yml'
+nano .env        # add at the end:  AIRTABLE_READ_TOKEN=<token>   and   AIRTABLE_BASE_ID=<base id>
+chmod 600 .env; grep -cE '^AIRTABLE_(READ_TOKEN|BASE_ID)=.' .env
+```
+
+You should see: `2` (only a count: the values are not printed). The running app does not change.
+
+**3. Look first** (only reads)
+
+```bash
+git status -sb; git rev-parse --short HEAD; df -h /
+dc exec -T db psql -U oil -d oil_change -c "SELECT count(*) AS services, sum(price_mnt) AS prices FROM service_records"
+```
+
+You should see: `## main`, a commit code (this is `<old commit>`), free disk space, and two numbers. Write them down.
+
+**4. Backup, and check it**
+
+```bash
+systemctl start ocp-backup.service; journalctl -u ocp-backup -n 5 --no-pager
+deploy/scripts/restore_test.sh
+```
+
+You should see: `backup: OK ...` and `restore_test: OK, ... every row count matches the dump`.
+
+**5. Merge the pull request on GitHub** and wait until CI on `main` is green. The server does not change.
+
+**6. Get the code, build, and read Airtable without saving**
+
+```bash
+git pull && dc build
+dc run --rm api python -m backend.database.migrate --dry-run
+dc --profile sync run --rm airtable-products python -m backend.airtable.products --check
+```
+
+You should see: only `would apply 016_service_filters.up.sql`, then `Airtable: 77 filters. Nothing was saved.` (about 77).
+`ERROR: ...` says what is wrong: the token, its access, or the base ID. Do not go on before this works: with an empty list
+nobody can choose «Манайхаас».
+Undo: `git checkout <old commit> && dc build && dc up -d`.
+
+**7. Test the migration on a copy of the live database** (the live one is not touched; the app keeps running)
+
+```bash
+N=$(ls -1t /root/backups/oil_change_*.sql.gz | head -n 1); M=backend/database/migrations/016_service_filters
+dc exec -T db createdb -U oil copy_016 < /dev/null
+gunzip -c "$N" | dc exec -T db psql -q -U oil -d copy_016 -v ON_ERROR_STOP=1 > /dev/null
+for step in start up down up; do
+  [ $step = start ] || dc exec -T db psql -q -U oil -d copy_016 --single-transaction -v ON_ERROR_STOP=1 < $M.$step.sql || break
+  echo "$step: $(dc exec -T db psql -At -U oil -d copy_016 -c "SELECT count(*), sum(price_mnt), count(price_mnt), count(paid_at) FROM service_records" < /dev/null)"
+done
+dc exec -T db psql -At -U oil -d copy_016 -c "SELECT count(*) FROM service_records WHERE total_mnt IS DISTINCT FROM price_mnt" < /dev/null
+dc exec -T db dropdb -U oil copy_016 < /dev/null
+```
+
+You should see: four lines, `start`, `up`, `down`, `up`, with exactly the same numbers and no `ERROR`, then `0` (no old
+service got another total). The first two numbers are those of step 3. `NOTICE: relation "products" already
+exists, skipping` at the last `up` is fine. Otherwise stop: nothing live has changed.
+
+**8. Update the live database and copy the list.** The app is off for about a minute.
+
+```bash
+dc stop ui api
+dc run --rm api python -m backend.database.migrate && dc --profile sync run --rm airtable-products
+dc up -d; dc ps
+```
+
+You should see: `applied 016_service_filters.up.sql`, `airtable products: 77 filters, before 0` and every container `Up`. If
+the migration fails, nothing was changed: `git checkout <old commit> && dc build && dc up -d`. If only the copy fails, the
+app works, but «Манайхаас» shows «Фильтрийн жагсаалт хоосон байна.»: repeat the copy command.
+
+**9. Copy the list every day at 07:30**
+
+```bash
+cp deploy/systemd/ocp-airtable-products.* /etc/systemd/system/ && systemctl daemon-reload
+systemctl enable --now ocp-airtable-products.timer
+systemctl start ocp-airtable-products.service; journalctl -u ocp-airtable-products -n 5 --no-pager
+systemctl list-timers ocp-airtable-products.timer --no-pager
+```
+
+You should see: `airtable products: 77 filters, before 77` and the next run, 07:30 in Ulaanbaatar. Undo:
+`systemctl disable --now ocp-airtable-products.timer`.
+
+**10. Check on the phone, without saving.** Start a service: «Фильтр» is asked and nothing is chosen. «Манайхаас» shows the
+real filters; search one by its code. Leave the form. Open a truck with an old service: same amount as before, no «Фильтр
+засах». Then make a backup again (step 4).
+
+### When the list is wrong or old
+
+- A new filter in Airtable appears the next morning, or at once with `systemctl start ocp-airtable-products.service`.
+- The form says «Жагсаалт <date>-нийх» when the copy is more than 3 days old: look at
+  `journalctl -u ocp-airtable-products -n 20 --no-pager`. The old list keeps working.
+- `ERROR ... far fewer`: Airtable sent less than 3/4 of the last number, so the old list stayed. If many filters were
+  really removed: `dc --profile sync run --rm airtable-products python -m backend.airtable.products --force`.
+- A new token: change it in `.env`. Nothing has to be restarted.
+
+### Going back after step 8, without losing a service
+
+Do not restore the backup: it would delete everything saved after it.
+
+```bash
+systemctl start ocp-backup.service                    # keep the newest state too
+systemctl disable --now ocp-airtable-products.timer
+dc stop ui api
+(cat backend/database/migrations/016_service_filters.down.sql;
+ echo "DELETE FROM schema_migrations WHERE version = '016';") \
+  | dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1
+git checkout <old commit> && dc build && dc up -d
+```
+
+Continue to `git checkout` only if the output ended with `DELETE 1` and no error. Every service stays. The old app knows one
+price, so it shows the total (service + filters) as the price: the debts stay right. The filters wait in `service_items`
+and `service_filters_undo`.
+
+**Forward again:** `git checkout main`, then steps 6 to 9. Migration 016 takes the filters out of the price again, once. If
+the price was changed in the old app meanwhile, that amount stays the total.

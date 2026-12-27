@@ -257,6 +257,17 @@ def contract_companies() -> list[dict]:
     return _request("GET", "/companies/with-contract")
 
 
+def stock_filters() -> dict:
+    """GET /products/filters -> {updated_at, filters: [{code, maker_code, name, filter_type}]} (Airtable task 5)."""
+    return _request("GET", "/products/filters")
+
+
+def set_filters(service_id: int, items: list[dict], driver_phone: str | None = None) -> dict:
+    """PUT /services/{id}/items -> the updated service. items = [{code, quantity, unit_price_mnt}], [] = none ours.
+    422 detail.code paid_amount (press «Буцаах» first) · phone_needed; 409 no_filters (an old service)."""
+    return _request("PUT", f"/services/{service_id}/items", json=_with_phone({"items": items}, driver_phone))
+
+
 def _with_phone(body: dict, driver_phone: str | None) -> dict:
     return body if driver_phone is None else {**body, "driver_phone": driver_phone}
 
