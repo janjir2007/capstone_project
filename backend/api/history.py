@@ -30,7 +30,7 @@ def service_records(session: Session, vehicle_id: int) -> Sequence[ServiceRecord
     """All services of one vehicle, newest first (same order as v_vehicle_service_summary)."""
     return session.scalars(
         select(ServiceRecord)
-        .options(selectinload(ServiceRecord.destination))  # load destinations in 1 extra query
+        .options(selectinload(ServiceRecord.destination), selectinload(ServiceRecord.item_rows))  # load destinations in 1 extra query
         .where(ServiceRecord.vehicle_id == vehicle_id)
         .order_by(ServiceRecord.service_date.desc(), ServiceRecord.id.desc())
     ).all()
@@ -54,7 +54,7 @@ def records_as_of(session: Session, as_of: date) -> dict[int, list[ServiceRecord
     """Every vehicle's services on or before ``as_of``, oldest first, in one query: {vehicle_id: records}."""
     rows = session.scalars(
         select(ServiceRecord)
-        .options(selectinload(ServiceRecord.destination))
+        .options(selectinload(ServiceRecord.destination), selectinload(ServiceRecord.item_rows))
         .where(ServiceRecord.service_date <= as_of)
         .order_by(ServiceRecord.vehicle_id, ServiceRecord.service_date, ServiceRecord.id)
     ).all()

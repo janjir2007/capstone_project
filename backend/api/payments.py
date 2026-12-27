@@ -4,7 +4,7 @@ Task 9.16b (migration 013, plan docs/archive/plans/9.16b_plan.md): Artlab has no
 the oil changer marks payment by hand. ``manual_status`` is THE rule, used by every service the API
 shows and by GET /payments/receivables:
 - payment_tracked false (saved before 9.16b)                     -> None (no status at all)
-- paid_at set, or price_mnt = 0 (nothing owed, PM Q3)            -> paid     «Төлсөн»
+- paid_at set, or total_mnt = 0 (nothing owed, PM Q3)            -> paid     «Төлсөн»
 - «Авлага» pressed (marked_unpaid_at), or saved PAYMENT_DUE_HOURS
   (24) or more hours ago                                          -> unpaid   «Авлага»
 - otherwise                                                       -> pending  «Хүлээгдэж байна»
@@ -206,7 +206,7 @@ def _aware(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
-def manual_status(*, tracked: bool, price_mnt: int | None, paid_at: datetime | None,
+def manual_status(*, tracked: bool, total_mnt: int | None, paid_at: datetime | None,
                   marked_unpaid_at: datetime | None, created_at: datetime, now: datetime,
                   due_hours: int) -> str | None:
     """The payment status of one service (rule in the module docstring). Exactly ``due_hours`` = unpaid.
@@ -216,7 +216,7 @@ def manual_status(*, tracked: bool, price_mnt: int | None, paid_at: datetime | N
     """
     if not tracked:
         return None
-    if paid_at is not None or price_mnt == 0:
+    if paid_at is not None or total_mnt == 0:
         return MANUAL_PAID
     if marked_unpaid_at is not None:
         return MANUAL_UNPAID
@@ -230,13 +230,13 @@ class ManualPayment:
     """Payment fields of one service as the API shows them."""
 
     payment_status: str | None
-    amount_due: int | None       # = price_mnt while unpaid (None without a price)
+    amount_due: int | None       # = total_mnt while unpaid (None = unknown, no service price)
     unpaid_since: datetime | None  # when it became «Авлага» (only while unpaid)
 
 
 def manual_payment(record: ServiceRecord, now: datetime, due_hours: int) -> ManualPayment:
     """Status, amount owed and «Авлага since» of one saved service."""
-    status = manual_status(tracked=record.payment_tracked, price_mnt=record.price_mnt, paid_at=record.paid_at,
+    status = manual_status(tracked=record.payment_tracked, total_mnt=record.total_mnt, paid_at=record.paid_at,
                            marked_unpaid_at=record.marked_unpaid_at, created_at=record.created_at, now=now,
                            due_hours=due_hours)
     if status != MANUAL_UNPAID:
@@ -245,7 +245,7 @@ def manual_payment(record: ServiceRecord, now: datetime, due_hours: int) -> Manu
     since = _aware(record.created_at) + timedelta(hours=due_hours)
     if record.marked_unpaid_at is not None:
         since = min(since, _aware(record.marked_unpaid_at))
-    return ManualPayment(status, record.price_mnt, since)
+    return ManualPayment(status, record.total_mnt, since)
 
 
 @dataclass(frozen=True)
@@ -286,7 +286,7 @@ def receivables(session: Session, now: datetime, due_hours: int) -> Receivables:
     records = session.scalars(
         select(ServiceRecord)
         .where(ServiceRecord.payment_tracked, ServiceRecord.paid_at.is_(None),
-               or_(ServiceRecord.price_mnt.is_(None), ServiceRecord.price_mnt != 0))
+               or_(ServiceRecord.total_mnt.is_(None), ServiceRecord.total_mnt != 0))
         .options(selectinload(ServiceRecord.vehicle).selectinload(Vehicle.company),
                  selectinload(ServiceRecord.payer_company))
         .order_by(ServiceRecord.created_at, ServiceRecord.id)
@@ -303,8 +303,8 @@ def receivables(session: Session, now: datetime, due_hours: int) -> Receivables:
         by_company = [r for r, _ in rows if r.payer_company is not None]
         trucks.append(TruckReceivable(
             vehicle_id=vehicle_id, identifier=vehicle.identifier, company_name=vehicle.company.name,
-            services=len(rows), amount_mnt=sum(r.price_mnt or 0 for r, _ in rows),
-            services_no_price=sum(1 for r, _ in rows if r.price_mnt is None),
+            services=len(rows), amount_mnt=sum(r.total_mnt or 0 for r, _ in rows),
+            services_no_price=sum(1 for r, _ in rows if r.total_mnt is None),
             oldest_service_date=min(r.service_date for r, _ in rows),
             oldest_unpaid_since=min(p.unpaid_since for _, p in rows if p.unpaid_since is not None),
             driver_phone=phones[0] if phones else None,

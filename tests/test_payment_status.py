@@ -27,7 +27,7 @@ def ub(day: int, hour: int, minute: int = 0) -> datetime:
 
 def status(now: datetime, *, created: datetime = SAVED, price: int | None = 80000, paid: datetime | None = None,
            marked: datetime | None = None, tracked: bool = True, hours: int = 24) -> str | None:
-    return manual_status(tracked=tracked, price_mnt=price, paid_at=paid, marked_unpaid_at=marked,
+    return manual_status(tracked=tracked, total_mnt=price, paid_at=paid, marked_unpaid_at=marked,
                          created_at=created, now=now, due_hours=hours)
 
 
@@ -91,7 +91,7 @@ def test_due_hours_setting_is_used(hours: int, now: datetime, expected: str) -> 
 
 
 def record(**fields) -> SimpleNamespace:
-    base = dict(payment_tracked=True, price_mnt=80000, paid_at=None, marked_unpaid_at=None, created_at=SAVED)
+    base = dict(payment_tracked=True, total_mnt=80000, paid_at=None, marked_unpaid_at=None, created_at=SAVED)
     return SimpleNamespace(**{**base, **fields})
 
 
@@ -101,7 +101,7 @@ def test_amount_and_since_only_while_unpaid() -> None:
     unpaid = manual_payment(record(), ub(14, 9), 24)
     assert (unpaid.payment_status, unpaid.amount_due, unpaid.unpaid_since) == ("unpaid", 80000, ub(13, 10))
     assert manual_payment(record(paid_at=ub(14, 9)), ub(14, 10), 24).amount_due is None
-    assert manual_payment(record(price_mnt=None), ub(14, 9), 24).amount_due is None  # «Үнэ оруулаагүй»
+    assert manual_payment(record(total_mnt=None), ub(14, 9), 24).amount_due is None  # «Үнэ оруулаагүй»
 
 
 def test_since_is_the_earlier_of_pressed_and_24_h() -> None:

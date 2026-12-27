@@ -22,6 +22,8 @@ PHONE_WRONG = "Утасны дугаар буруу байна. 5–9-өөр э�
 PHONE_NEEDED = "Төлбөр бүрэн төлөөгүй тул жолоочийн утас заавал. Утасгүй бол хадгалахгүй."
 PRICE_NEEDED = "Үнэ оруулаагүй тул «Төлсөн» гэж сонгох боломжгүй. Эхлээд үнээ оруулна уу."
 PAID_NEEDS_PRICE = "«Төлсөн» үйлчилгээний үнийг хоосон болгох боломжгүй."
+PAID_AMOUNT_CHANGES = "«Төлсөн» үйлчилгээний дүн өөрчлөгдөнө. Эхлээд «Буцаах» дарна уу."
+UNKNOWN_FILTER = "Энэ фильтр жагсаалтад алга. Хуудсаа шинэчлээд дахин сонгоно уу."
 COMPANY_NEEDED = "Төлөх компаниа сонгоно уу."
 APPROVER_NEEDED = "Компаниас баталсан хүний нэр, албан тушаал, утсыг оруулна уу."
 NO_CONTRACT = "Энэ компани хүчинтэй гэрээгүй тул авлага бичих боломжгүй."
@@ -79,14 +81,20 @@ def phone_problem(raw: str) -> str | None:
     return PHONE_WRONG if phone[0] not in "56789" or len(set(phone)) == 1 else None
 
 
-def is_debt(paid: bool, price_mnt: int | None) -> bool:
-    """Not (fully) paid. An empty price is a debt too; only price 0 means nothing is owed."""
-    return not paid and price_mnt != 0
+def total_amount(price_mnt: int | None, filters_mnt: int) -> int | None:
+    """What the customer pays: service price + filters (Airtable task 5). None = unknown, because the service
+    price is missing. PostgreSQL calculates the saved service_records.total_mnt in the same way."""
+    return None if price_mnt is None else price_mnt + filters_mnt
+
+
+def is_debt(paid: bool, total_mnt: int | None) -> bool:
+    """Not (fully) paid. An unknown total is a debt too; only total 0 means nothing is owed."""
+    return not paid and total_mnt != 0
 
 
 def debt_problems(*, paid: bool, price_mnt: int | None, driver_phone: str | None, payer: str,
                   payer_company_id: int | None, approved_by_name: str | None, approved_by_position: str | None,
-                  approved_by_phone: str | None) -> list[str]:
+                  approved_by_phone: str | None, filters_mnt: int = 0) -> list[str]:
     """Mongolian reasons why a NEW service cannot be saved like this (Airtable task 3); [] = fine.
 
     Whether the company has a contract is checked by the API (it needs the database).
@@ -94,7 +102,7 @@ def debt_problems(*, paid: bool, price_mnt: int | None, driver_phone: str | None
     problems = []
     if paid and price_mnt is None:
         problems.append(PRICE_NEEDED)
-    if is_debt(paid, price_mnt) and not driver_phone:
+    if is_debt(paid, total_amount(price_mnt, filters_mnt)) and not driver_phone:
         problems.append(PHONE_NEEDED)
     if payer == "company":
         if payer_company_id is None:

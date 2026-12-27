@@ -16,7 +16,7 @@ so SQLAlchemy leaves them out of the INSERT and reads them back.
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, func, false, true
+from sqlalchemy import BigInteger, Boolean, Computed, DateTime, ForeignKey, Integer, Numeric, Text, func, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -109,9 +109,64 @@ class ServiceRecord(Base):
     approved_by_position: Mapped[str | None] = mapped_column(Text)
     approved_by_phone: Mapped[str | None] = mapped_column(Text)
 
+    # Airtable task 5 (migration 016): filters have their own price. None = saved before it (not asked).
+    filters_supplied: Mapped[bool | None] = mapped_column(Boolean)
+    filters_mnt: Mapped[int] = mapped_column(Integer, server_default="0")  # written only by backend/api/items.py
+    total_mnt: Mapped[int | None] = mapped_column(Integer, Computed("price_mnt + filters_mnt", persisted=True))
+
     vehicle: Mapped[Vehicle] = relationship()
     destination: Mapped[Destination | None] = relationship()
     payer_company: Mapped[Company | None] = relationship()
+    item_rows: Mapped[list["ServiceItem"]] = relationship()  # also the ones corrected to 0
+
+    @property
+    def items(self) -> list["ServiceItem"]:
+        """The filters that were really used, by name."""
+        return sorted((i for i in self.item_rows if i.quantity > 0), key=lambda i: (i.name, i.code))
+
+
+class Product(Base):
+    """products: our copy of the Airtable filter list (migration 016, backend/airtable/products.py)."""
+
+    __tablename__ = "products"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    maker_code: Mapped[str | None] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    filter_type: Mapped[str | None] = mapped_column(Text)
+    airtable_id: Mapped[str] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ServiceItem(Base):
+    """service_items: one filter of one service. Never deleted: a mistake becomes quantity 0 (migration 016)."""
+
+    __tablename__ = "service_items"
+
+    service_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("service_records.id"), primary_key=True)
+    product_code: Mapped[str] = mapped_column(Text, ForeignKey("products.code"), primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_price_mnt: Mapped[int] = mapped_column(Integer)
+
+    product: Mapped[Product] = relationship(lazy="joined")
+
+    @property
+    def code(self) -> str:
+        return self.product_code
+
+    @property
+    def name(self) -> str:
+        return self.product.name
+
+    @property
+    def maker_code(self) -> str | None:
+        return self.product.maker_code
+
+    @property
+    def line_mnt(self) -> int:
+        return self.quantity * self.unit_price_mnt
 
 
 class ReminderSent(Base):

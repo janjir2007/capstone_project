@@ -39,8 +39,8 @@ def snapshot(record: ServiceRecord) -> dict[str, object]:
 
 def describe(record: ServiceRecord) -> str:
     """One line: id, day, price, paid or not, who pays."""
-    price = "no price" if record.price_mnt is None else f"{record.price_mnt:,} MNT".replace(",", " ")
-    paid = "paid" if record.paid_at is not None or record.price_mnt == 0 else "NOT paid"
+    price = "no price" if record.total_mnt is None else f"{record.total_mnt:,} MNT".replace(",", " ")  # with filters
+    paid = "paid" if record.paid_at is not None or record.total_mnt == 0 else "NOT paid"
     if record.payer is None:
         who = "old service, no payer"
     elif record.payer == "driver":
@@ -89,7 +89,7 @@ def change_payer(session: Session, service_id: int, payer: str, *, phone: str | 
     # A paid service without a price is fine here: only the payer is being corrected.
     paid = record.paid_at is not None
     price = (record.price_mnt or 0) if paid else record.price_mnt
-    problems = debt_problems(paid=paid, price_mnt=price, **snapshot(record))
+    problems = debt_problems(paid=paid, price_mnt=price, filters_mnt=record.filters_mnt, **snapshot(record))
     if problems:
         raise PayerError(" ".join(problems))
     if snapshot(record) == old:
