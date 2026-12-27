@@ -32,7 +32,9 @@ Steps (st.session_state["rec_step"]):
   at a time: a km not higher than the last one -> «Тоолуур солисон» / «Гүйлтээ засах»; a total price
   of 10 000-99 999 -> «Тийм, 85 000₮» / «Үнэ засах». Below 10 000 the thousands were left out: 1224 is sent
   as 1 224 000 (logic.service_total) and shown so under the field. An answer counts only for the value it
-  was given for (rec_km_ok, rec_price_ok). An impossible km is an error. A plate is shown as it is saved
+  was given for (rec_km_ok, rec_price_ok).
+  Airtable task 2: «Спидометр ажиллахгүй» under the km: no km is sent (odometer_broken); ticked beforehand
+  when the last service had it. An impossible km is an error. A plate is shown as it is saved
   (capital Cyrillic); a new one of another shape than 4 digits + 3 letters gets a note.
 - success: «Хадгалагдлаа» (+ 9.16b «Үнэ: 85 000₮ · Хүлээгдэж байна») -> «Дараагийн машин» / «Машины карт үзэх».
 - 9.16b plate screen: a known truck with an «Авлага» service gets a warning ABOVE the buttons:
@@ -75,6 +77,7 @@ def _apply_form(values: dict) -> None:
     """Write form values into the widget keys (f_<field>, oil/model choice widgets)."""
     for name in PLAIN_FIELDS:
         st.session_state[f"f_{name}"] = values.get(name)
+    st.session_state["f_odometer_broken"] = bool(values.get("odometer_broken"))  # a checkbox: never None
     st.session_state["f_price_mnt"] = logic.price_input_text(values.get("price_mnt"))  # 9.16b: a text field
     oil_choice, oil_other = logic.split_choice(values.get("oil_grade"), logic.OIL_GRADES, logic.DEFAULT_OIL_GRADE)
     st.session_state["f_oil_choice"], st.session_state["f_oil_other"] = oil_choice, oil_other
@@ -400,10 +403,13 @@ checked = st.session_state.get("rec_checked")
 
 def _meter_inputs(is_fleet: bool, card: dict | None, label: str, show_prev: bool) -> None:
     last = (card or {}).get("last_service") or {}
-    st.number_input(label, min_value=0, step=1000, key="f_odometer_km", placeholder="Одоогийн км")
-    if show_prev and last.get("odometer_km") is not None:
-        common.html_block(f'<div class="sub-note">Өмнөх: {logic.format_number(last["odometer_km"], "км")}</div>')
-    km = st.session_state.get("f_odometer_km")
+    broken = bool(st.session_state.get("f_odometer_broken"))
+    st.number_input(label, min_value=0, step=1000, key="f_odometer_km", placeholder="Одоогийн км", disabled=broken)
+    real = logic.last_odometer_service(card)
+    if show_prev and real:
+        common.html_block(f'<div class="sub-note">Өмнөх: {logic.format_number(real["odometer_km"], "км")}</div>')
+    st.checkbox(logic.ODOMETER_BROKEN, key="f_odometer_broken")
+    km = None if broken else st.session_state.get("f_odometer_km")
     warning = None if km is None else odometer_problem(int(km)) or logic.odometer_question(km, card)
     if warning:  # shown as soon as the field is left; «Хадгалах» refuses or asks
         common.html_block(f'<div class="warn-note">{html.escape(warning)}</div>')
@@ -462,7 +468,8 @@ def _open_question() -> dict | None:
         return None
     now = (st.session_state.get("f_odometer_km") if ask["kind"] == "km"
            else _typed_price())
-    if now != ask["value"]:
+    broken = ask["kind"] == "km" and st.session_state.get("f_odometer_broken")
+    if broken or now != ask["value"]:
         on_cancel_ask()
         return None
     return ask

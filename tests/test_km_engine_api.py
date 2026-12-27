@@ -53,13 +53,13 @@ def test_service_stores_its_interval_target_and_reading(client: TestClient, pg: 
     new_service(client, "0101 ТЕС", "2026-09-01", km=118_000)
     history = card(client, vid)["history"]
     assert [(s["interval_km"], s["target_km"]) for s in history] == [(10_000, 128_000), (12_000, 112_000)]
-    new_service(client, "0101 ТЕС", "2026-10-01", km=110_000, odometer_replaced=True)  # lower: stored, but flagged
+    new_service(client, "0101 ТЕС", "2026-10-01", km=110_000, odometer_replaced=True)  # a new meter: not compared
     rows = pg.execute(text("SELECT reading_date, value, source, status, flag_reason, rate_per_day "
                            "FROM odometer_readings WHERE vehicle_id = :v ORDER BY reading_date"), {"v": vid}).all()
     assert [(str(d), float(v), src, st, fr) for d, v, src, st, fr, _ in rows] == [
         ("2026-07-01", 100_000, "service", "ok", None), ("2026-09-01", 118_000, "service", "ok", None),
-        ("2026-10-01", 110_000, "service", "flagged", "not_higher")]
-    assert [None if r is None else float(r) for *_, r in rows] == [None, 290.3, -266.7]
+        ("2026-10-01", 110_000, "service", "ok", None)]
+    assert [None if r is None else float(r) for *_, r in rows] == [None, 290.3, None]
 
 
 # ---------------------------------------------------------------- the card's pace

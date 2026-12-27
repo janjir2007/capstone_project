@@ -1033,3 +1033,16 @@ def test_payload_has_the_full_amount() -> None:
     payload, errors = logic.build_service_payload("plate", "1234УБА", False, form)
     assert errors == [] and payload["price_mnt"] == 1_224_000
     assert form["price_mnt"] == "1 224"          # the field is not rewritten, so nothing converts twice
+
+
+# --- Airtable task 2: broken odometer ---------------------------------------------------------
+
+def test_meter_text_of_a_broken_odometer() -> None:
+    assert logic.service_meter_text({"odometer_broken": True, "odometer_km": None}) == "Спидометр ажиллахгүй"
+    assert logic.service_meter_text({"odometer_broken": True, "engine_hours": 900.0}) == \
+        "Спидометр ажиллахгүй · 900 мц"
+
+
+def test_last_real_km_skips_broken_and_made_up() -> None:
+    history = [{"odometer_km": None, "odometer_broken": True}, {"odometer_km": 1111111}, {"odometer_km": 200000}]
+    assert logic.last_odometer_service({"history": history})["odometer_km"] == 200000

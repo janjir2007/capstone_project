@@ -16,7 +16,7 @@ so SQLAlchemy leaves them out of the INSERT and reads them back.
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, func, true
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, func, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -86,6 +86,9 @@ class ServiceRecord(Base):
     destination_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("destinations.id"))
     destination_raw: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Airtable task 2 (migration 014): the km could not be read / the km starts again from this service.
+    odometer_broken: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    odometer_replaced: Mapped[bool] = mapped_column(Boolean, server_default=false())
     # Task 9.14a (migration 010): the interval in force when saved, and odometer_km + it. None for mine trucks.
     interval_km: Mapped[int | None] = mapped_column(Integer)
     target_km: Mapped[int | None] = mapped_column(Integer)

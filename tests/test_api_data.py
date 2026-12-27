@@ -52,7 +52,7 @@ SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002
              # 9.15a: one ref per sample service (POST /services adds one for new ones)
              "migrations/011_messenger.up.sql", "migrations/012_reading_reviewed.up.sql",
              # 9.16b: AFTER the sample data: the sample services count as saved before 9.16b
-             "migrations/013_service_payment.up.sql"]
+             "migrations/013_service_payment.up.sql", "migrations/014_odometer_flags.up.sql"]
 TODAY = date(2026, 9, 30)
 
 
@@ -687,9 +687,10 @@ def test_lower_km_needs_odometer_replaced(client: TestClient, pg: Connection) ->
     assert response.status_code == 422 and "200 000" in response.json()["detail"]
     saved = client.post("/services", json=km_body(5000, odometer_replaced=True))
     assert saved.status_code == 201
-    flag = pg.execute(text("SELECT flag_reason FROM odometer_readings WHERE service_id = :s"),
-                      {"s": saved.json()["service"]["id"]}).scalar_one()
-    assert flag == "not_higher"  # the pace engine does not use it
+    assert saved.json()["service"]["odometer_replaced"] is True
+    row = pg.execute(text("SELECT status, rate_per_day FROM odometer_readings WHERE service_id = :s"),
+                     {"s": saved.json()["service"]["id"]}).one()
+    assert tuple(row) == ("ok", None)  # Airtable task 2: a new meter, not compared with the old one
 
 
 def test_km_compared_with_the_newest_service_that_has_one(client: TestClient) -> None:

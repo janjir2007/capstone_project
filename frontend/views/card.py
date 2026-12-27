@@ -117,6 +117,9 @@ def readings_section(card: dict) -> None:
                 if r.get("source") == "manual":
                     st.button("Буцаах", key=f"km_undo_{r['id']}", on_click=on_km_undo, args=(r["id"],),
                               type="tertiary")
+    if (card.get("last_service") or {}).get("odometer_broken"):  # the API takes no km for it
+        common.html_block(f'<div class="sub-note">{logic.ODOMETER_BROKEN}: км бүртгэхгүй, хоногоор сануулна.</div>')
+        return
     vid = card["id"]
     preview = st.session_state.get(common.KM_PREVIEW)
     if preview and preview.get("vehicle_id") == vid:

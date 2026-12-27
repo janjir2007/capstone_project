@@ -63,6 +63,8 @@ def new_reading(session: Session, vehicle_id: int, body: ReadingIn, today: date,
         raise unprocessable(f"reading_date {day} is in the future (today is {today})")
     if day <= latest.service_date:
         raise unprocessable(f"reading_date must be after the latest service ({latest.service_date})")
+    if latest.odometer_broken:
+        raise unprocessable("Спидометр ажиллахгүй машинд км бүртгэхгүй.")
     unit, service = meter(latest)
     earlier = [Reading(r.reading_date, float(r.value))
                for r in driver_readings(session, [vehicle_id]).get(vehicle_id, [])

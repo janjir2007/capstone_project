@@ -141,9 +141,12 @@ def format_number(value: float | int | None, unit: str = "") -> str:
     return f"{text} {unit}".strip()
 
 
+ODOMETER_BROKEN = "Спидометр ажиллахгүй"  # Airtable task 2: the tick, and shown where the km would be
+
+
 def service_meter_text(service: dict) -> str:
     """Odometer and/or engine hours of one service, e.g. '205 000 км · 1 200 мц'."""
-    parts = []
+    parts = [ODOMETER_BROKEN] if service.get("odometer_broken") else []
     if service.get("odometer_km") is not None:
         parts.append(format_number(service["odometer_km"], "км"))
     if service.get("engine_hours") is not None:
@@ -158,8 +161,10 @@ def target_text(service: dict | None) -> str:
 
 
 def last_odometer_service(card: dict | None) -> dict | None:
-    """Newest service with an odometer (history is newest first); skips engine-hours-only services."""
-    return next((s for s in (card or {}).get("history") or [] if s.get("odometer_km") is not None), None)
+    """Newest service with a REAL km (history is newest first); skips engine-hours-only services, broken
+    odometers and made-up values (an old 1111111)."""
+    return next((s for s in (card or {}).get("history") or []
+                 if s.get("odometer_km") is not None and odometer_problem(int(s["odometer_km"])) is None), None)
 
 
 def odometer_question(new_km: float | int | None, card: dict | None, today: date | None = None) -> str | None:
@@ -740,6 +745,7 @@ FORM_FIELDS = (
     "company_name",
     "vehicle_model",
     "odometer_km",
+    "odometer_broken",  # Airtable task 2: «Спидометр ажиллахгүй»
     "engine_hours",
     "oil_grade",
     "liters",
@@ -758,7 +764,7 @@ def prefill_from_card(card: dict | None) -> dict[str, Any]:
     """Form values for an existing vehicle, from its last service.
 
     Pre-filled: oil grade, liters, driver, phone (scope §1). Liters fall back to
-    usual_liters. NOT pre-filled (always fresh): odometer, engine hours. Company / model are shown but ignored by the API for an
+    usual_liters. «Спидометр ажиллахгүй» is ticked if it was at the last service (the crew can untick it). NOT pre-filled (always fresh): odometer, engine hours. Company / model are shown but ignored by the API for an
     existing plate vehicle.
     """
     form = empty_form()
@@ -771,6 +777,7 @@ def prefill_from_card(card: dict | None) -> dict[str, Any]:
     form["liters"] = last.get("liters") if last.get("liters") is not None else card.get("usual_liters")
     form["driver_name"] = last.get("driver_name")
     form["driver_phone"] = last.get("driver_phone")
+    form["odometer_broken"] = bool(last.get("odometer_broken"))
     return form
 
 
@@ -818,7 +825,8 @@ def build_service_payload(
         company = UNKNOWN_COMPANY  # field hidden for plates (T8); fleet numbers still type it
     oil_grade = _clean(form.get("oil_grade"))
     liters = form.get("liters")
-    odometer = form.get("odometer_km")
+    broken = bool(form.get("odometer_broken"))
+    odometer = None if broken else form.get("odometer_km")  # a km typed before the tick is not sent
     hours = form.get("engine_hours")
 
     if not identifier:
@@ -826,7 +834,7 @@ def build_service_payload(
     needs_company = is_new_vehicle or identifier_type == "fleet_no"
     if needs_company and not company:
         errors.append("Компанийн нэр (эсвэл эзэмшигч) оруулна уу.")
-    if odometer is None and hours is None:
+    if odometer is None and hours is None and not broken:
         errors.append("Гүйлт (км) эсвэл моторын цагийн аль нэгийг оруулна уу.")
     km_problem = None if odometer is None else odometer_problem(int(odometer))
     if km_problem:
@@ -846,6 +854,8 @@ def build_service_payload(
         payload["company_name"] = company
     if is_new_vehicle and _clean(form.get("vehicle_model")):
         payload["vehicle_model"] = _clean(form.get("vehicle_model"))
+    if broken:
+        payload["odometer_broken"] = True
     if odometer is not None:
         payload["odometer_km"] = int(odometer)
     if hours is not None:

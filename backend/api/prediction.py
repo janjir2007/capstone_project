@@ -63,6 +63,8 @@ class Visit:
     destination_id: int | None
     destination_name: str | None
     destination_raw: str | None
+    odometer_broken: bool = False    # Airtable task 2: the km history starts again after either of them
+    odometer_replaced: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,8 @@ class Predictor:
             "vehicle_key": [vid for vid, _ in rows],
             "service_date": pd.to_datetime([v.service_date for _, v in rows]),
             "odometer_km": [float("nan") if v.odometer_km is None else float(v.odometer_km) for _, v in rows],
+            "odometer_broken": [v.odometer_broken for _, v in rows],
+            "odometer_replaced": [v.odometer_replaced for _, v in rows],
             "destination_name": [v.destination_name for _, v in rows],
             "route": [v.route for _, v in rows],
         })

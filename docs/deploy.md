@@ -931,3 +931,53 @@ grep -rlE 'predictor/scripts/|src\.' /etc/systemd/system/ocp-* || echo "no old p
 If a unit was edited by hand on the server, compare it first: `diff <repo unit> <installed unit>`.
 
 Rollback: `git checkout <commit from step 1>`, then repeat build, `up -d` and step 3.
+
+## 16. Airtable tasks 1 + 2: deploy, cleanup, going back (migration 014)
+
+`dc` and `$POSTGRES_*` as in the sections above. Run on the server, repo folder.
+
+**Deploy**
+
+```bash
+git rev-parse HEAD                                    # write this commit down: it is the way back
+systemctl start ocp-backup.service && journalctl -u ocp-backup -n 5 --no-pager      # "backup: OK"
+git pull && dc build && dc run --rm api python -m backend.database.migrate && dc up -d    # applies 014
+```
+
+Check on the phone: one «Спидометр ажиллахгүй» service and one price, then the «Сануулга» screen.
+
+**Cleanup, right after** (the file has real plates, so it is not in git: copy it from the Mac)
+
+```bash
+# on the Mac:    scp docs/plans/airtable_2_cleanup.sql <server login>:/root/
+systemctl start ocp-backup.service && journalctl -u ocp-backup -n 5 --no-pager      # a second backup
+dc exec -T db psql -U oil -d oil_change -v ON_ERROR_STOP=1 < /root/airtable_2_cleanup.sql
+rm /root/airtable_2_cleanup.sql
+```
+
+It ends with `km 7 · price 2 · plate …` and `COMMIT`. Any other count: an error, and nothing is changed.
+
+**Going back without losing a service.** Do not restore the backup: it would delete everything saved after it.
+
+```bash
+systemctl start ocp-backup.service                    # keep the newest state too
+dc stop ui api                                        # nobody saves during the switch
+(cat backend/database/migrations/014_odometer_flags.down.sql;
+ echo "DELETE FROM schema_migrations WHERE version = '014';") \
+  | dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1
+git checkout <the commit written down> && dc build && dc up -d
+```
+
+What happens to the records:
+
+| Service | After going back |
+|---|---|
+| normal, saved before or after the deploy | unchanged |
+| «Спидометр ажиллахгүй» | kept, with oil, price and payment. The old app shows «0 мц», like a mine truck, and gives **no reminder**: call these trucks yourself |
+| «Тоолуур солисон» | kept with its km; the old app reminds after 75 days |
+| cleaned-up made-up km | stays without a km (as «Спидометр ажиллахгүй»); the old values are in `cleanup_airtable_2` |
+
+List the broken trucks: `SELECT v.identifier, s.service_date, s.driver_phone FROM odometer_flags_undo u JOIN
+service_records s ON s.id = u.service_id JOIN vehicles v ON v.id = s.vehicle_id WHERE u.odometer_broken;`
+
+**Forward again:** the normal deploy above. Migration 014 puts every tick back and removes the «0 мц».

@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 INPUT_COLUMNS = ["service_date", "odometer_km", "destination_name", "route"]
+RESTART_COLUMNS = ("odometer_broken", "odometer_replaced")  # optional, true / false
 
 UNKNOWN = "unknown"  # category value when destination / route is empty
 
@@ -95,10 +96,21 @@ def _km_per_day(days: list[pd.Timestamp], kms: list[float]) -> float:
     return (k1 - k0) / span if span > 0 else np.nan
 
 
-def _late_share(kms: list[float], late_km: float) -> float:
-    """Share of consecutive-visit intervals with more than late_km driven (only intervals with both readings)."""
-    driven = [b - a for a, b in zip(kms, kms[1:]) if not (pd.isna(a) or pd.isna(b))]
+def _late_share(kms: list[float], late_km: float, restarts: list[bool]) -> float:
+    """Share of consecutive-visit intervals with more than late_km driven (only intervals with both readings
+    on the same meter)."""
+    driven = [b - a for a, b, restart in zip(kms, kms[1:], restarts[1:]) if not (pd.isna(a) or pd.isna(b) or restart)]
     return float(np.mean([km > late_km for km in driven])) if driven else np.nan
+
+
+def _restarts(visits: pd.DataFrame) -> list[bool]:
+    """True where the km history starts again: a broken or a replaced odometer (Airtable task 2). The columns
+    are optional: training data has neither, so its features and the trained model stay the same."""
+    out = pd.Series(False, index=visits.index)
+    for column in RESTART_COLUMNS:
+        if column in visits.columns:
+            out |= visits[column].astype(bool)
+    return list(out)
 
 
 def _history_columns(visits: pd.DataFrame, late_km: float) -> pd.DataFrame:
@@ -108,15 +120,19 @@ def _history_columns(visits: pd.DataFrame, late_km: float) -> pd.DataFrame:
     """
     days = list(visits["service_date"])
     kms = list(visits["odometer_km"].astype(float))
+    restarts = _restarts(visits)
     rows = []
+    start = 0  # the km history counts from here: the last broken or replaced odometer
     for i in range(len(visits)):
+        if restarts[i]:
+            start = i
         gaps = [(b - a).days for a, b in zip(days[: i + 1], days[1 : i + 1])]
         rows.append({
             "has_history": int(i > 0),
             "days_since_prev_visit": gaps[-1] if gaps else np.nan,
             "past_interval_mean_days": float(np.mean(gaps)) if gaps else np.nan,
-            "km_per_day_hist": _km_per_day(days[: i + 1], kms[: i + 1]),
-            "past_late_share": _late_share(kms[: i + 1], late_km),
+            "km_per_day_hist": _km_per_day(days[start : i + 1], kms[start : i + 1]),
+            "past_late_share": _late_share(kms[: i + 1], late_km, restarts),
         })
     return pd.DataFrame(rows, index=visits.index)
 

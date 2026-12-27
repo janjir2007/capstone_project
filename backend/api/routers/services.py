@@ -170,12 +170,14 @@ def reject_same_day_duplicate(session: Session, vehicle: Vehicle, service_date: 
 def reject_wrong_km(body: ServiceCreate, service_date: date, earlier: Sequence[ServiceRecord]) -> None:
     """422 if odometer_km is impossible or not higher than the last known km.
 
-    ``earlier`` = the vehicle's services on or before service_date, newest first; services without a
-    km (engine hours only) are skipped. odometer_replaced skips the comparison, never the first check.
+    ``earlier`` = the vehicle's services on or before service_date, newest first; services without a km
+    (engine hours only, broken odometer) or with a made-up one (an old 1111111) are skipped.
+    odometer_replaced skips the comparison, never the first check.
     """
     if body.odometer_km is None:
         return
-    last = None if body.odometer_replaced else next((r for r in earlier if r.odometer_km is not None), None)
+    last = None if body.odometer_replaced else next(
+        (r for r in earlier if r.odometer_km is not None and odometer_problem(r.odometer_km) is None), None)
     problem = (odometer_problem(body.odometer_km) if last is None else
                odometer_problem(body.odometer_km, last.odometer_km, same_day=last.service_date == service_date))
     if problem is not None:
@@ -217,6 +219,8 @@ def create_service(
         odometer_km=body.odometer_km,
         interval_km=interval,
         target_km=None if interval is None else body.odometer_km + interval,
+        odometer_broken=body.odometer_broken,
+        odometer_replaced=body.odometer_replaced,
         engine_hours=body.engine_hours,
         oil_grade=body.oil_grade,
         liters=body.liters,
@@ -232,7 +236,9 @@ def create_service(
     session.add(record)
     try:
         session.flush()  # the service's id, for its 'service' reading (9.14a)
-        session.add(service_reading(previous, record))
+        meter_row = service_reading(previous, record)
+        if meter_row is not None:  # none for a broken odometer
+            session.add(meter_row)
         add_ref(session, record)  # 9.15a
         session.commit()
     except IntegrityError as exc:

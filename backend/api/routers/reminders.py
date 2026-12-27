@@ -11,7 +11,7 @@ service. Task 9.14a (backend/api/pace.py): with the truck's km/day known, the re
 - REMINDER_LEAD_DAYS (5) (at most AT_RISK_DAYS - 5 after the service); without, REMINDER_DAYS (75)
 after the service. A 1m / 2m / 3m row of 9.5b for that service counts as sent; a new service starts a
 new cycle. A truck AT_RISK_DAYS (150) past it stays on the list (segment at_risk) until it is marked sent
-or comes back. No reminder for a truck without an odometer (mine trucks: engine hours only) or to a
+or comes back. A broken odometer is reminded by days. No reminder for mine trucks (engine hours only) or to a
 stopped phone. The ML model is not needed here (prediction code stays for the card's model API, D-065).
 No SMS / Viber is sent by the API (D-010): the manager sends the text and marks it sent (channel 'manual').
 """
@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 from backend.api.clock import get_now, get_today
 from backend.api.config import Contact, MessengerSettings, ReminderRules, messenger_settings, reminder_contact, reminder_rules
 from backend.api.db import get_session
-from backend.api.history import driver_readings, records_as_of, schedule_of, service_records
+from backend.api.history import driver_readings, gets_reminder, records_as_of, schedule_of, service_records
 from backend.api.models import MessengerOtn, ReminderSent, ReminderStop, ServiceRecord, Vehicle
 from backend.api.reminders import STAGE, days_since, message_mn, segment_of
 from backend.api.schemas import DueReminder, DueReminders, ReminderSentOut, StopIn, StopOut, normalize_phone
@@ -97,7 +97,7 @@ def due_reminders(
     readings = driver_readings(session, list(latest), as_of)  # 9.14a: only readings known on as_of
     plans = {vid: schedule_of(records[vid], readings.get(vid, []), rules) for vid in latest}
     due = [vid for vid, service in latest.items()
-           if service.odometer_km is not None                                      # not a mine truck
+           if gets_reminder(service)                                               # not a mine truck
            and not (service.driver_phone and service.driver_phone in stops)        # driver did not say stop
            and service.id not in sent and plans[vid].reminder_on <= as_of]
     vehicles = {v.id: v for v in session.scalars(
@@ -156,7 +156,7 @@ def mark_sent(service_id: int, response: Response, session: SessionDep, today: T
             "message": "the truck has a newer service; reload the due list",
             "latest_service_id": records[0].id,
         })
-    if service.odometer_km is None:
+    if not gets_reminder(service):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "no reminders for a truck without odometer")
     plan = schedule_of(list(reversed(records)), driver_readings(session, [service.vehicle_id], today).get(
         service.vehicle_id, []), rules)

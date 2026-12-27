@@ -114,3 +114,29 @@ def test_empty_input_gives_empty_table() -> None:
 
 def test_seasons_match_generator() -> None:
     assert F.SEASON_BY_MONTH == GENERATOR_SEASONS
+
+
+# --- Airtable task 2: a broken or replaced odometer starts the km history again ---------------
+
+def test_flag_columns_all_false_change_nothing(truck_a: pd.DataFrame) -> None:
+    """Training data has no flag columns: same numbers, so no new model is needed."""
+    flagged = truck_a.assign(odometer_broken=False, odometer_replaced=False)
+    pd.testing.assert_frame_equal(F.build_features(truck_a, ROUTES), F.build_features(flagged, ROUTES))
+
+
+def test_replaced_odometer_starts_again() -> None:
+    df = visits([("R", "2025-01-01", 200_000, "Beijing"), ("R", "2025-02-20", 5_000, "Beijing"),
+                 ("R", "2025-04-11", 15_000, "Beijing")]).assign(odometer_replaced=[False, True, False])
+    f = F.build_features(df, ROUTES)
+    assert np.isnan(f.loc[1, "km_per_day_hist"]) and np.isnan(f.loc[1, "past_late_share"])
+    assert f.loc[2, "km_per_day_hist"] == pytest.approx(200) and f.loc[2, "past_late_share"] == 0.0
+
+
+@pytest.mark.parametrize(("km", "replaced"), [(215_000, False), (5_000, True)])
+def test_broken_odometer_starts_again(km: int, replaced: bool) -> None:
+    df = visits([("X", "2025-01-01", 200_000, "Beijing"), ("X", "2025-02-20", np.nan, "Beijing"),
+                 ("X", "2025-04-01", km, "Beijing"), ("X", "2025-05-21", km + 10_000, "Beijing")])
+    df = df.assign(odometer_broken=[False, True, False, False], odometer_replaced=[False, False, replaced, False])
+    f = F.build_features(df, ROUTES)
+    assert np.isnan(f.loc[1, "km_per_day_hist"]) and np.isnan(f.loc[2, "km_per_day_hist"])
+    assert f.loc[3, "km_per_day_hist"] == pytest.approx(200)

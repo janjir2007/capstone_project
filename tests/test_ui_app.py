@@ -96,6 +96,8 @@ class FakeApi:
             # 9.5a: the API adds odometer + OIL_INTERVAL_KM (default 15000); none without odometer
             "target_km": None if body.get("odometer_km") is None else body["odometer_km"] + 15000,
             "engine_hours": body.get("engine_hours"),
+            "odometer_broken": body.get("odometer_broken", False),      # Airtable task 2
+            "odometer_replaced": body.get("odometer_replaced", False),
             "oil_grade": body["oil_grade"],
             "liters": body["liters"],
             "route": dest["route_category"] if dest else body.get("route"),
@@ -2571,3 +2573,101 @@ def test_km_check_reply_opens_the_card_form(fake_api) -> None:
     at = at.button(key=f"km_reply_{vid}").click().run()
     assert texts(at.title) == ["Машины карт"]
     assert at.number_input(key="km_value").label == "Одоогийн км"     # the km form already open
+
+
+# --- Airtable task 2: «Спидометр ажиллахгүй» ------------------------------------------------
+
+BROKEN = "Спидометр ажиллахгүй"
+
+
+def seed_broken(fake: FakeApi, *kms: int | None) -> dict:
+    """0002 ТЕС (200 000 km on 09-01), then one service per value, a month apart (None = broken odometer)."""
+    vehicle = seed_existing(fake)
+    for month, km in enumerate(kms, start=10):
+        fake._add_service(vehicle["id"], {"oil_grade": "10W-40", "liters": 32.0, "odometer_km": km,
+                                          "odometer_broken": km is None, "service_date": f"2026-{month}-01"})
+    return vehicle
+
+
+def test_broken_tick_saves_without_km(fake_api) -> None:
+    """Also when a made-up km was typed first: it is neither sent nor in the way."""
+    at = fill_new_vehicle(to_form(run_app(RECORD), "1234 УБА"))
+    at.number_input(key="f_odometer_km").set_value(1111111).run()
+    assert at.checkbox(key="f_odometer_broken").value is False
+    at.checkbox(key="f_odometer_broken").check().run()
+    assert at.number_input(key="f_odometer_km").disabled and "бодит биш" not in html_blocks(at)
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert step(at) == "success" and body["odometer_broken"] is True
+    assert "odometer_km" not in body and "odometer_replaced" not in body
+
+
+def test_no_tick_no_km_is_still_an_error(fake_api) -> None:
+    seed_existing(fake_api)
+    at = click(to_form(run_app(RECORD), "0002 ТЕС"), "Хадгалах")
+    assert any("Гүйлт (км)" in t for t in texts(at.error)) and fake_api.posts == []
+
+
+def test_broken_tick_prefilled_and_can_be_unticked(fake_api) -> None:
+    """Repaired: untick, type a km; it is compared with the last REAL km (200 000), not with the broken visit."""
+    seed_broken(fake_api, None)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    assert at.checkbox(key="f_odometer_broken").value is True and at.number_input(key="f_odometer_km").disabled
+    at.checkbox(key="f_odometer_broken").uncheck().run()
+    assert not at.number_input(key="f_odometer_km").disabled
+    at.number_input(key="f_odometer_km").set_value(150000).run()
+    assert "Өмнөх км 200 000 байсан" in html_blocks(at)
+    at = click(at, "Хадгалах")
+    assert fake_api.posts == [] and any("200 000" in t for t in texts(at.warning))
+    at.number_input(key="f_odometer_km").set_value(215000).run()
+    at = click(at, "Хадгалах")
+    body = fake_api.posts[-1][0]
+    assert body["odometer_km"] == 215000 and "odometer_broken" not in body and "odometer_replaced" not in body
+
+
+def test_broken_then_replaced(fake_api) -> None:
+    seed_broken(fake_api, None)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.checkbox(key="f_odometer_broken").uncheck().run()
+    at.number_input(key="f_odometer_km").set_value(5000).run()
+    at = click(click(at, "Хадгалах"), "Тоолуур солисон")
+    body = fake_api.posts[-1][0]
+    assert (body["odometer_km"], body["odometer_replaced"]) == (5000, True)
+
+
+def test_km_not_compared_with_an_old_fake_km(fake_api) -> None:
+    """Before the cleanup: the last service still holds 1111111 -> compared with 200 000."""
+    seed_broken(fake_api, 1111111)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(215000).run()
+    at = click(at, "Хадгалах")
+    assert step(at) == "success" and "odometer_replaced" not in fake_api.posts[-1][0]
+
+
+def test_tick_closes_an_open_km_question(fake_api) -> None:
+    seed_existing(fake_api)
+    at = to_form(run_app(RECORD), "0002 ТЕС")
+    at.number_input(key="f_odometer_km").set_value(5000).run()
+    at = click(at, "Хадгалах")
+    at.checkbox(key="f_odometer_broken").check().run()
+    assert not texts(at.warning)
+    at = click(at, "Хадгалах")
+    assert step(at) == "success" and fake_api.posts[-1][0]["odometer_broken"] is True
+
+
+def test_tick_not_carried_to_the_next_truck(fake_api) -> None:
+    seed_broken(fake_api, None)
+    at = click(to_form(run_app(RECORD), "0002 ТЕС"), "Хадгалах")
+    assert fake_api.posts[-1][0]["odometer_broken"] is True
+    at = to_form(click(on(at, RECORD), "Дараагийн машин"), "1234 УБА")
+    assert at.checkbox(key="f_odometer_broken").value is False
+
+
+def test_card_and_dashboard_of_a_broken_truck(fake_api) -> None:
+    seed_broken(fake_api, None)
+    at = open_card()
+    assert not at.exception and html_blocks(at).count(BROKEN) >= 2     # history + the km block
+    at.session_state[common.KM_FORM] = 1                               # an old link to the km form
+    at = on(at, CARD).run()
+    assert not at.exception and not [n for n in at.number_input if n.label == "Одоогийн км"]
+    assert not run_app(DASHBOARD).exception
