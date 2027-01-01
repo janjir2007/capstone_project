@@ -10,11 +10,14 @@ from sqlalchemy.orm import Session
 from backend.api.models import Product, ServiceItem, ServiceRecord
 from backend.api.schemas import ItemIn
 
+FILTER_CATEGORY = "Фильтр"
+
 
 def unknown_codes(session: Session, items: Sequence[ItemIn]) -> list[str]:
-    """Codes that were never in the list. One that left it meanwhile is fine: the filter was really used."""
+    """Codes that were never in the list, and products that are no filter (oil). One that left it meanwhile is fine: the filter was really used."""
     codes = {i.code for i in items}
-    return sorted(codes - set(session.scalars(select(Product.code).where(Product.code.in_(codes)))))
+    return sorted(codes - set(session.scalars(select(Product.code).where(
+        Product.code.in_(codes), Product.category == FILTER_CATEGORY))))
 
 
 def save_items(session: Session, record: ServiceRecord, items: Sequence[ItemIn]) -> None:

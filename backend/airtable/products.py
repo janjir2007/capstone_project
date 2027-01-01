@@ -1,4 +1,5 @@
-"""Airtable -> app: the filters we stock, for the picker on the service form (Airtable task 5).
+"""Airtable -> app: the filters we stock, for the picker on the service form (Airtable task 5), and the three
+oils the sync to Airtable needs (task 4; never in the picker, its category is not «Фильтр»).
 
     python -m backend.airtable.products            copy the list
     python -m backend.airtable.products --check    only read Airtable and print the counts (no database)
@@ -28,6 +29,7 @@ from typing import Any
 
 import psycopg
 
+from backend.airtable.fields import OIL_PRODUCT
 from backend.api.config import load_settings
 
 API = "https://api.airtable.com/v0"
@@ -35,6 +37,7 @@ TABLE = "tbl6UyQCvwShEA4T4"  # «Бүтээгдэхүүн». IDs, not names: ren
 NAME, CODE, MAKER_CODE = "fldquvFuXtpZwpcQx", "fldG2e3x4NaTkHeFC", "fld1F3N7Wq3bNtjA6"
 CATEGORY, FILTER_TYPE = "fldXmIO9olHYluz7m", "fldNTyEgpyOeyHUr7"
 FILTER = "Фильтр"
+OILS = frozenset(OIL_PRODUCT.values())
 MIN_SHARE = 0.75  # fewer than this part of the last list = something is wrong in Airtable, not a real change
 RETRY_SECONDS = 31  # Airtable asks for 30 after "too many requests" (429)
 TIMEOUT_SECONDS = 30
@@ -54,6 +57,7 @@ class Product:
     name: str
     filter_type: str | None
     airtable_id: str
+    category: str = FILTER
 
 
 def _open(request: urllib.request.Request) -> dict[str, Any]:
@@ -100,21 +104,22 @@ def _text(value: Any) -> str | None:
 
 def read_filters(base: str, token: str, fetch: Fetch = _open,
                  sleep: Callable[[float], None] = time.sleep) -> tuple[list[Product], int]:
-    """(every filter with a «Дотоод код» and a name, number of filters skipped because one is missing or the
-    code is used twice)."""
+    """(every filter with a «Дотоод код» and a name, and our oils; number of them skipped because one is missing
+    or the code is used twice)."""
     found: dict[str, Product] = {}
     skipped, offset = 0, None
     for _ in range(MAX_PAGES):
         page = get_page(base, token, offset, fetch, sleep)
         for record in page["records"]:
             cells = record.get("fields") or {}
-            if _text(cells.get(CATEGORY)) != FILTER:
+            code, name, category = (_text(cells.get(f)) for f in (CODE, NAME, CATEGORY))
+            if category != FILTER and (code not in OILS or category is None):
                 continue
-            code, name = _text(cells.get(CODE)), _text(cells.get(NAME))
             if code is None or name is None or code in found:
                 skipped += 1
                 continue
-            found[code] = Product(code, _text(cells.get(MAKER_CODE)), name, _text(cells.get(FILTER_TYPE)), record["id"])
+            found[code] = Product(code, _text(cells.get(MAKER_CODE)), name, _text(cells.get(FILTER_TYPE)), record["id"],
+                                  category)
         offset = page.get("offset")
         if not offset:
             return list(found.values()), skipped
@@ -123,13 +128,15 @@ def read_filters(base: str, token: str, fetch: Fetch = _open,
 
 
 def save_filters(connection: psycopg.Connection, products: list[Product], force: bool = False) -> int:
-    """Replace the list in one transaction; returns the number of filters before. ProductsError = unchanged."""
+    """Replace the list in one transaction; returns the number of filters before. ProductsError = unchanged.
+    Only filters are counted. An oil that is missing stays as it was copied last."""
+    filters = [p for p in products if p.category == FILTER]
     with connection.transaction():
         before = connection.execute("SELECT count(*) FROM products WHERE active AND category = %s", (FILTER,)).fetchone()[0]
-        if not products:  # also with --force: an empty list would hide every filter
+        if not filters:  # also with --force: an empty list would hide every filter
             raise ProductsError(f"Airtable sent no filters; the old list ({before}) stays")
-        if len(products) < before * MIN_SHARE and not force:
-            raise ProductsError(f"Airtable sent only {len(products)} filters, last time {before}; the old list stays "
+        if len(filters) < before * MIN_SHARE and not force:
+            raise ProductsError(f"Airtable sent only {len(filters)} filters, last time {before}; the old list stays "
                                 "(use --force if this is right)")
         connection.execute("UPDATE products SET active = false WHERE category = %s", (FILTER,))
         with connection.cursor() as cursor:
@@ -138,7 +145,7 @@ def save_filters(connection: psycopg.Connection, products: list[Product], force:
                 "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (code) DO UPDATE SET maker_code = excluded.maker_code, "
                 "name = excluded.name, category = excluded.category, filter_type = excluded.filter_type, "
                 "airtable_id = excluded.airtable_id, active = true, updated_at = now()",
-                [(p.code, p.maker_code, p.name, FILTER, p.filter_type, p.airtable_id) for p in products])
+                [(p.code, p.maker_code, p.name, p.category, p.filter_type, p.airtable_id) for p in products])
     return before
 
 
@@ -152,10 +159,13 @@ def main(argv: list[str] | None = None, fetch: Fetch = _open) -> int:
         if not base or not token:
             raise ProductsError("AIRTABLE_BASE_ID or AIRTABLE_READ_TOKEN is missing in .env")
         products, skipped = read_filters(base, token, fetch)
+        missing = sorted(OILS - {p.code for p in products if p.category != FILTER})
+        counts = f"{sum(p.category == FILTER for p in products)} filters"
+        oils = f", {len(OILS) - len(missing)} oils"
         note = f" ({skipped} skipped: no code, no name, or the code is used twice)" if skipped else ""
         if args.check:
-            print(f"Airtable: {len(products)} filters{note}. Nothing was saved.")
-            return 0 if products else 1
+            print(f"Airtable: {counts}{oils}{note}. Nothing was saved.")
+            return 0 if products and not missing else 1
         url = load_settings().database_url.replace("postgresql+psycopg://", "postgresql://", 1)
         with psycopg.connect(url, autocommit=True, connect_timeout=10) as connection:
             before = save_filters(connection, products, args.force)
@@ -163,7 +173,10 @@ def main(argv: list[str] | None = None, fetch: Fetch = _open) -> int:
         reason = exc if isinstance(exc, ProductsError) else f"database: {type(exc).__name__}"
         print(f"airtable products: ERROR: {reason}", file=sys.stderr)
         return 1
-    print(f"airtable products: {len(products)} filters, before {before}{note}")
+    print(f"airtable products: {counts}, before {before}{oils}{note}")
+    if missing:  # the filters are copied; the sync to Airtable waits until all three are there
+        print(f"airtable products: ERROR: no oil {', '.join(missing)} in Airtable", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -10,12 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.api.db import get_session
+from backend.api.items import FILTER_CATEGORY
 from backend.api.models import Product
 from backend.api.schemas import FilterOut, FiltersOut
 
 router = APIRouter(tags=["products"])
-
-FILTER_CATEGORY = "Фильтр"
 
 
 @router.get("/products/filters", response_model=FiltersOut)
