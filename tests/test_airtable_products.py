@@ -5,6 +5,7 @@ A fake Airtable (no network, no token). Codes and names are made up. The databas
 
 from __future__ import annotations
 
+import contextlib
 import io
 import urllib.error
 import urllib.parse
@@ -24,6 +25,10 @@ def row(n: int, category: Any = P.FILTER, **cells: Any) -> dict:
     fields = {P.NAME: f"Тест фильтр {n}", P.CODE: f"FLT-{900 + n}", P.MAKER_CODE: f"T{n}L", P.CATEGORY: category,
               P.FILTER_TYPE: "Тосны", **cells}
     return {"id": f"rec{n}", "fields": {k: v for k, v in fields.items() if v is not None}}  # empty = left out
+
+
+OILS = [row(90 + i, "Тос, тослох материал", **{P.CODE: code, P.FILTER_TYPE: None})
+        for i, code in enumerate(("TOS-011", "TOS-013", "TOS-015"))]
 
 
 def airtable(*pages: Any) -> Any:
@@ -94,8 +99,9 @@ def test_check_saves_nothing_and_missing_settings_say_so(monkeypatch: pytest.Mon
     monkeypatch.setenv("AIRTABLE_READ_TOKEN", TOKEN)
     monkeypatch.setenv("AIRTABLE_BASE_ID", BASE)
     monkeypatch.setattr(P.psycopg, "connect", lambda *a, **k: pytest.fail("--check opened the database"))
-    assert P.main(["--check"], airtable({"records": [row(1), row(2)]})) == 0
-    assert "2 filters" in capsys.readouterr().out
+    assert P.main(["--check"], airtable({"records": [row(1), row(2), *OILS]})) == 0
+    assert "2 filters, 3 oils" in capsys.readouterr().out
+    assert P.main(["--check"], airtable({"records": [row(1), *OILS[:2]]})) == 1  # an oil is missing
     assert P.main(["--check"], airtable({"records": []})) == 1
     monkeypatch.setenv("AIRTABLE_READ_TOKEN", "")
     assert P.main([], airtable()) == 1 and "missing in .env" in capsys.readouterr().err
@@ -134,3 +140,26 @@ def test_an_empty_or_much_shorter_list_changes_nothing(pg_015: psycopg.Connectio
         P.save_filters(pg_015, [], force=True)
     assert P.save_filters(pg_015, items(1, 2, 3, 4, 5, 6)) == 8  # 6 of 8 is fine
     assert P.save_filters(pg_015, items(1), force=True) == 6 and active(pg_015) == ["FLT-901"]
+
+
+def test_our_three_oils_are_copied_with_their_own_category(pg_015: psycopg.Connection) -> None:  # noqa: F811
+    pg_015.execute(UP)
+    other = row(50, "Тос, тослох материал", **{P.CODE: "TOS-999"})
+    P.save_filters(pg_015, read(airtable({"records": [row(1), other, *OILS]}))[0])
+    assert active(pg_015) == ["FLT-901", "TOS-011", "TOS-013", "TOS-015"]  # no other oil
+    assert pg_015.execute("SELECT DISTINCT category FROM products WHERE code LIKE 'TOS%%'").fetchall() == [
+        ("Тос, тослох материал",)]
+    # Only filters count for "far fewer than last time", and an oil that is gone keeps its last copy.
+    assert P.save_filters(pg_015, items(1)) == 1 and len(active(pg_015)) == 4
+
+
+def test_a_missing_oil_is_an_error_but_the_filters_are_copied(monkeypatch: pytest.MonkeyPatch,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+    saved: list[P.Product] = []
+    monkeypatch.setenv("AIRTABLE_READ_TOKEN", TOKEN)
+    monkeypatch.setenv("AIRTABLE_BASE_ID", BASE)
+    monkeypatch.setattr(P.psycopg, "connect", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(P, "save_filters", lambda c, products, force: saved.extend(products) or 1)
+    assert P.main([], airtable({"records": [row(1), *OILS[:2]]})) == 1
+    out = capsys.readouterr()
+    assert len(saved) == 3 and "1 filters" in out.out and "no oil TOS-015" in out.err

@@ -24,10 +24,10 @@ SQL_FILES = ["schema.sql", "migrations/001_destinations.up.sql", "migrations/002
              "migrations/010_km_readings.up.sql", "migrations/011_messenger.up.sql", "migrations/012_reading_reviewed.up.sql",
              "migrations/013_service_payment.up.sql",
              "migrations/014_odometer_flags.up.sql", "migrations/015_debt_rules.up.sql",
-             "migrations/016_service_filters.up.sql", "sample_data.sql"]
+             "migrations/016_service_filters.up.sql", "migrations/017_airtable_sync.up.sql", "sample_data.sql"]
 # artlab_bills (9.6b-4): found through its foreign key to service_records, like predictions / reminders.
 # 9.15a: messenger_refs / _links / _otn reference vehicles (PSIDs of demo testers go with the demo data).
-EMPTIED = ["artlab_bills", "companies", "km_checks", "messenger_links", "messenger_otn", "messenger_refs",
+EMPTIED = ["airtable_changes", "airtable_sync", "artlab_bills", "companies", "km_checks", "messenger_links", "messenger_otn", "messenger_refs",
            "odometer_readings", "payer_changes", "predictions", "reminder_stops", "reminders", "reminders_sent",
            "service_items", "service_records", "vehicles"]
 

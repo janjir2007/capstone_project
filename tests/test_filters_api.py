@@ -91,6 +91,9 @@ def test_a_bad_line_saves_nothing(client: TestClient, pg: Connection, bad: dict)
 
 def test_unknown_twice_or_too_much_saves_nothing(client: TestClient, pg: Connection) -> None:  # noqa: F811
     refused(client, pg, C.UNKNOWN_FILTER, items=[item("FLT-999")])
+    refused(client, pg, C.UNKNOWN_FILTER, items=[item("TOS-901")])  # oil is a product, but no filter
+    saved = post(client, items=[item()])
+    assert put(client, saved["id"], item("TOS-901")).status_code == 422 and len(rows(pg, saved["id"])) == 1
     refused(client, pg, "twice", items=[item(), item()])
     refused(client, pg, "over", price_mnt=99_990_000, items=[item()])
     assert post(client, items=[item("FLT-903")])["items"][0]["code"] == "FLT-903"  # left the list meanwhile

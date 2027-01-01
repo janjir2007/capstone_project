@@ -233,7 +233,7 @@ Body:
 | `driver_name`, `oil_changer`, `photo_ref` | no | blank → null |
 | `driver_phone` | **when not fully paid** (v0.25) | normalized to 8 digits; invalid → 422. v0.25: must start with 5–9 and not be 8 equal digits |
 | `price_mnt` | no | v0.22 (task 9.16b): «Үйлчилгээний үнэ (₮)» without filters (v0.26), whole number 0–100 000 000 (a JSON integer: `1.5`, `85000.0`, `"85000"` → 422). 0 and no priced filter = nothing owed → `paid` at once |
-| `items` | no | v0.26: filters we supplied, `[{code, quantity, unit_price_mnt}]`: `code` from `GET /products/filters`, 1–50 pieces, price of ONE piece in full (integer, 0–10 000 000, **required**, 0 = free). At most 20, each code once, `price_mnt` + filters ≤ 100 000 000. `[]` = none from us; left out = not asked. Unknown code → 422 |
+| `items` | no | v0.26: filters we supplied, `[{code, quantity, unit_price_mnt}]`: `code` from `GET /products/filters`, 1–50 pieces, price of ONE piece in full (integer, 0–10 000 000, **required**, 0 = free). At most 20, each code once, `price_mnt` + filters ≤ 100 000 000. `[]` = none from us; left out = not asked. Unknown code, or a product that is no filter (oil, since Airtable task 4) → 422 |
 | `paid` | no | v0.25, default `false`. `true` = paid in full: `paid_at` is set in the same save. Needs `price_mnt` (→ 422 without one). Partly paid = `false` |
 | `payer` | no | v0.25, default `driver`. `company` needs the next four fields; with `driver` they must be left out (→ 422) |
 | `payer_company_id` | with `company` | v0.25: a company whose contract runs today (`GET /companies/with-contract`), not only the truck's own; else 422 |

@@ -154,6 +154,27 @@ services:
         condition: service_healthy
     logging: *logging
 
+  # Airtable task 4: sends new and changed services to Airtable, one run per call (deploy/systemd/ocp-airtable-sync.*).
+  # Only this container gets the write token, and it does not get the read-only one. docs/deploy.md §19.
+  airtable-sync:
+    image: ocp-api:prod
+    profiles: ["sync"]
+    command: ["python", "-m", "backend.airtable.sync"]
+    environment:
+      APP_ENV: prod
+      POSTGRES_USER: ${POSTGRES_USER:-oil}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-oil_change}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      TZ: Asia/Ulaanbaatar
+      AIRTABLE_WRITE_TOKEN: ${AIRTABLE_WRITE_TOKEN:-}
+      AIRTABLE_BASE_ID: ${AIRTABLE_BASE_ID:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
   ui:
     # Values from docs/guides/ui_run.md §3 (task T5).
     build:

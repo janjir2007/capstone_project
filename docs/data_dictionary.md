@@ -1,6 +1,6 @@
 # Data Dictionary — Oil Change Predictor
 
-- **Version:** 0.11 (Airtable task 5) · **Owner:** Data Engineer · **Date:** 2026-12-27
+- **Version:** 0.12 (Airtable task 4) · **Owner:** Data Engineer · **Date:** 2027-01-01
 - **Schema file:** [`backend/database/schema.sql`](../backend/database/schema.sql) (PostgreSQL 16)
   + migrations in [`backend/database/migrations/`](../backend/database/migrations/) (§8)
 - **This file is a contract.** Backend (SQLAlchemy models), ML (features) and
@@ -268,14 +268,15 @@ One row per `backend.tools.fix_payer … --yes`. **Personal data** (phones and n
 
 ### 2.10 `products` — our copy of the Airtable product list (migration 016, Airtable task 5)
 
-Only filters so far. Copied daily by `backend/airtable/products.py`; never typed by hand. A product that leaves the
+Every filter, and the three oils TOS-011, TOS-013, TOS-015 for the sync to Airtable (task 4; the form offers and
+accepts only filters). Copied daily by `backend/airtable/products.py`; never typed by hand. A product that leaves the
 list becomes `active` = false, it is not deleted: old services point at it.
 
 | Column | Type | Null | Rule |
 |---|---|---|---|
 | `code` | TEXT | no | primary key, «Дотоод код», e.g. `FLT-901` |
 | `maker_code` | TEXT | yes | «Код», printed on the filter |
-| `name`, `category` | TEXT | no | «Нэр», «Ангилал» (`Фильтр`) |
+| `name`, `category` | TEXT | no | «Нэр», «Ангилал» (`Фильтр`; the oils have their own) |
 | `filter_type` | TEXT | yes | «Фильтрийн төрөл» |
 | `airtable_id` | TEXT | no | Airtable's record id |
 | `active` | BOOLEAN | no | false = no longer in the list, not offered on the form |
@@ -289,6 +290,33 @@ list becomes `active` = false, it is not deleted: old services point at it.
 | `product_code` | TEXT | no | FK → `products.code` |
 | `quantity` | INTEGER | no | ≥ 0. **0 = taken off by a correction**; the row is never deleted |
 | `unit_price_mnt` | INTEGER | no | ≥ 0, price of ONE piece in full; 0 = free |
+
+### 2.12 `airtable_sync` — which Airtable record belongs to what (migration 017, Airtable task 4)
+
+Written only by `backend/airtable/sync.py`. **Personal data** (phones, names). No foreign keys: the row of a deleted
+service stays, so the sync can list it. Do not empty it: without the record IDs the sync could make second copies.
+
+| Column | Type | Null | Rule |
+|---|---|---|---|
+| `kind` | TEXT | no | `customer`, `truck`, `service`, `sale`, `goods`, `company`; key together with `app_key` |
+| `app_key` | TEXT | no | phone · vehicle id · service id · service id · `service id:product code` · company id |
+| `record_id` | TEXT | yes | Airtable's record id; belongs to one row only (except companies). NULL = not there yet, or company not found |
+| `name` | TEXT | yes | text of the key field, e.g. `<plate> · 2026-12-25` |
+| `sent` | JSONB | no | the values the app wrote last, by field id. Only such a value may be emptied in Airtable |
+| `old_sale` | BOOLEAN | no | true = the sale was in Airtable before the app: source, «Ажлын хөлс», «Нэгж үнэ» are never written |
+| `sent_hash` | TEXT | yes | services: fingerprint of the state that was sent completely |
+| `failed_hash`, `failed_at` | TEXT, TIMESTAMPTZ | yes | services: refused state, tried again after an hour. Companies: when it was searched |
+| `sent_at` | TIMESTAMPTZ | yes | last change of this row |
+
+### 2.13 `airtable_changes` — what the sync changed, for `--undo` (migration 017, Airtable task 4)
+
+| Column | Type | Null | Rule |
+|---|---|---|---|
+| `id`, `run` | BIGINT, INTEGER | no | number of the run, printed in the log |
+| `kind`, `record_id` | TEXT | no | as above |
+| `field_id` | TEXT | yes | NULL = the run created this record |
+| `before`, `after` | JSONB | yes | value in Airtable before and after. **Personal data** |
+| `changed_at` | TIMESTAMPTZ | no | default `now()` |
 
 ## 3. Computed objects (not stored)
 
@@ -396,6 +424,7 @@ databases use synthetic rows only.
 | 0.9 | 2026-12-27 | Airtable task 2, migration 014: `service_records.odometer_broken`, `odometer_replaced`; `service_records_has_meter` also accepts a broken odometer |
 | 0.10 | 2026-12-27 | Airtable task 3, migration 015: `companies.has_contract`, `contract_end`; `service_records.payer`, `payer_company_id`, `approved_by_*` + two rules; table `payer_changes` |
 | 0.11 | 2026-12-27 | Airtable task 5, migration 016: tables `products`, `service_items`; `service_records.filters_supplied`, `filters_mnt`, `total_mnt`; `price_mnt` is now the service without filters |
+| 0.12 | 2027-01-01 | Airtable task 4, migration 017: tables `airtable_sync`, `airtable_changes`; `products` also holds our three oils |
 
 ## 8. Migrations
 
@@ -424,6 +453,7 @@ A second run changes nothing. `--dry-run` lists what would run. A database migra
 | 014 | `014_odometer_flags.up.sql` / `.down.sql` | Airtable task 2: `odometer_broken`, `odometer_replaced` + their rules. Down keeps every service and remembers the ticks in `odometer_flags_undo`; up again restores them |
 | 015 | `015_debt_rules.up.sql` / `.down.sql` | Airtable task 3: contracts, payer, approver, `payer_changes` + two rules. Existing services keep `payer` NULL. Down keeps every service and remembers payers and contracts in `debt_rules_undo`, `company_contracts_undo`; up again restores them |
 | 016 | `016_service_filters.up.sql` / `.down.sql` | Airtable task 5: filters with their own price, total. Existing services: filters 0, total = old price. Down keeps every service, puts the total into `price_mnt` and remembers the filters in `service_filters_undo`; up again takes them out once |
+| 017 | `017_airtable_sync.up.sql` / `.down.sql` | Airtable task 4: the two tables of the sync. No existing table changes. Down renames them to `airtable_sync_undo`, `airtable_changes_undo`; up again takes them back |
 
 - **New dev DB** (`docker compose down -v && docker compose up -d db`): docker-compose runs
   only `schema.sql` (same as production, task 7.2); then
