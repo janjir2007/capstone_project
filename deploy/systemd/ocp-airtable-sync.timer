@@ -1,0 +1,12 @@
+# Every 10 minutes from 08:00 to 22:00 Asia/Ulaanbaatar (Airtable task 4): 08:00, 08:10 ... 21:50, 22:00.
+# A missed run is not repeated: the next one sends everything that is still open.
+[Unit]
+Description=Send new and changed services to Airtable every 10 minutes, 08:00-22:00 Asia/Ulaanbaatar
+
+[Timer]
+OnCalendar=*-*-* 08..21:00/10:00 Asia/Ulaanbaatar
+OnCalendar=*-*-* 22:00:00 Asia/Ulaanbaatar
+Unit=ocp-airtable-sync.service
+
+[Install]
+WantedBy=timers.target

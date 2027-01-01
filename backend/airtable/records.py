@@ -88,7 +88,7 @@ def load_rows(connection: psycopg.Connection) -> list[dict[str, Any]]:
 
 
 def assign_names(rows: Iterable[Mapping[str, Any]], known: Mapping[int, str]) -> dict[int, str]:
-    """{service id: '1234УБА · 2026-12-25'}; a second service on that day gets ' · 2'.
+    """{service id: '1234ТЕС · 2026-12-25'}; a second service on that day gets ' · 2'.
 
     A name that was given once stays, as long as plate and date stay: if the first of two services is deleted,
     the second one must not take over its name, because that record is still in Airtable.
@@ -177,5 +177,6 @@ def build(row: Mapping[str, Any], name: str, companies: Mapping[int, str | None]
     for code, quantity, unit, price in goods:
         wants.append(Want(F.GOODS_T, f"{sid}:{code}", f"{name} · {code}", {
             F.G_TYPE: F.SERVICE_TYPE, F.G_DATE: row["day"], F.G_PRODUCT: Known(products[code]),
-            F.G_QUANTITY: quantity, F.G_UNIT: unit, F.G_SERVICE: service, F.G_SALE: sale, F.G_PRICE: price}))
+            F.G_QUANTITY: quantity, F.G_UNIT: unit, F.G_SERVICE: service, F.G_SALE: sale, F.G_PRICE: price},
+            stale=quantity == 0))  # a filter taken off stays in our database as a line with quantity 0
     return Service(row["id"], name, wants, notes, total, (paid or 0), row["liters"])

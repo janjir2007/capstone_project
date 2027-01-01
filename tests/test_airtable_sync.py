@@ -62,11 +62,13 @@ def add(db: psycopg.Connection, items: dict[str, tuple[int, int]] | None = None,
 
 
 def filters(db: psycopg.Connection, sid: int, items: dict[str, tuple[int, int]]) -> None:
-    db.execute("DELETE FROM service_items WHERE service_id = %s", (sid,))
+    """As the app saves them: a filter that is taken off stays as a line with quantity 0."""
+    db.execute("UPDATE service_items SET quantity = 0 WHERE service_id = %s", (sid,))
     db.execute("UPDATE service_records SET filters_mnt = %s, filters_supplied = %s WHERE id = %s",
                (sum(q * p for q, p in items.values()), bool(items), sid))
     for code, (quantity, price) in items.items():
-        db.execute("INSERT INTO service_items VALUES (%s, %s, %s, %s)", (sid, code, quantity, price))
+        db.execute("INSERT INTO service_items VALUES (%s, %s, %s, %s) ON CONFLICT (service_id, product_code) DO UPDATE SET "
+                   "quantity = excluded.quantity, unit_price_mnt = excluded.unit_price_mnt", (sid, code, quantity, price))
 
 
 def change(db: psycopg.Connection, sid: int, **values: Any) -> None:
@@ -245,6 +247,13 @@ def test_goods_that_are_gone_get_quantity_0(db: psycopg.Connection, air: FakeAir
     sync(db, air)
     amounts = {k.split(" · ")[-1]: r[F.G_QUANTITY] for k, r in air.rows(F.GOODS_T).items()}
     assert amounts == {"FLT-901": 3, "FLT-902": 0, "TOS-015": 0, "TOS-013": 30}
+
+
+def test_a_filter_taken_off_before_the_sync_makes_no_row(db: psycopg.Connection, air: FakeAirtable) -> None:
+    sid = add(db, {"FLT-901": (2, 45)})
+    filters(db, sid, {})
+    first(db, air, 1)
+    assert set(air.rows(F.GOODS_T)) == {"1111ТЕС · 2026-12-01 · TOS-015"}
 
 
 def test_an_old_oil_row_of_another_grade_is_set_to_0(db: psycopg.Connection, air: FakeAirtable) -> None:

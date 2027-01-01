@@ -1318,3 +1318,170 @@ and `service_filters_undo`.
 
 **Forward again:** `git checkout main`, then steps 6 to 9. Migration 016 takes the filters out of the price again, once. If
 the price was changed in the old app meanwhile, that amount stays the total.
+
+## 19. Airtable task 4: app → Airtable, one way (migration 017)
+
+Not deployed yet. Same rules as sections 16 to 18: one step at a time, stop if a result differs, not 03:00-04:00 and not
+07:30. `<...>` are placeholders: never write a real token, base ID, plate, phone or money total in this file.
+The app keeps running, and nothing is sent before step 10.
+
+**1. Create the write token** (on the computer, in Airtable)
+
+1. Open https://airtable.com/create/tokens → «Create new token». Name: `oil app sync write`.
+2. Scopes: `data.records:read`, `data.records:write`, `schema.bases:read`. Nothing else.
+3. Access: **only** the base «ГЭ CRM V2», not "all workspaces".
+4. Create it. It is shown once: keep the page open until step 2 is done. Not in a chat, a photo or a note.
+
+Airtable has no "write but not delete" scope: this token could delete records, although our code has no such request. Keep it
+like a password. Undo, or somebody saw it: delete it on the same page. The read-only token of section 18 stays.
+
+**2. Put it into the server's `.env`**
+
+```bash
+cd ~/oil-change-predictor
+alias dc='docker compose -f docker-compose.prod.yml'
+nano .env        # add at the end:  AIRTABLE_WRITE_TOKEN=<token>
+chmod 600 .env; grep -cE '^AIRTABLE_(READ_TOKEN|WRITE_TOKEN|BASE_ID)=.' .env
+```
+
+You should see: `3` (only a count). The running app does not change.
+
+**3. Look first** (only reads)
+
+```bash
+git status -sb; git rev-parse --short HEAD; df -h /
+dc exec -T db psql -U oil -d oil_change -c "SELECT count(*) AS services, sum(total_mnt) AS total FROM service_records"
+```
+
+You should see: `## main`, a commit code (this is `<old commit>`), free disk space, two numbers. Write them down. `N` = the
+number of services that are **not** in Airtable yet = services here − 64 (with 66 services, N is 2).
+
+**4. Backup, and check it**
+
+```bash
+systemctl start ocp-backup.service; journalctl -u ocp-backup -n 5 --no-pager
+deploy/scripts/restore_test.sh
+```
+
+You should see: `backup: OK ...` and `restore_test: OK, ... every row count matches the dump`.
+
+**5. Merge the pull request on GitHub** and wait until CI on `main` is green. Then get the code and build:
+
+```bash
+git pull && dc build
+dc run --rm api python -m backend.database.migrate --dry-run
+```
+
+You should see: only `would apply 017_airtable_sync.up.sql`. Undo: `git checkout <old commit> && dc build`.
+
+**6. Test the migration on a copy of the live database**
+
+```bash
+F=$(ls -1t /root/backups/oil_change_*.sql.gz | head -n 1); M=backend/database/migrations/017_airtable_sync
+dc exec -T db createdb -U oil copy_017 < /dev/null
+gunzip -c "$F" | dc exec -T db psql -q -U oil -d copy_017 -v ON_ERROR_STOP=1 > /dev/null
+for step in start up down up; do
+  [ $step = start ] || dc exec -T db psql -q -U oil -d copy_017 --single-transaction -v ON_ERROR_STOP=1 < $M.$step.sql || break
+  echo "$step: $(dc exec -T db psql -At -U oil -d copy_017 -c "SELECT count(*), sum(total_mnt), count(paid_at) FROM service_records" < /dev/null)"
+done
+dc exec -T db dropdb -U oil copy_017 < /dev/null
+```
+
+You should see: four lines, `start`, `up`, `down`, `up`, with exactly the same numbers and no `ERROR`.
+
+**7. Update the live database, start the new app, copy the products**
+
+```bash
+dc run --rm api python -m backend.database.migrate && dc up -d && dc ps
+dc --profile sync run --rm airtable-products
+```
+
+You should see: `applied 017_airtable_sync.up.sql`, every container `Up`, and `airtable products: 77 filters, before 77, 3 oils`
+(about 77). `ERROR: no oil ...`: this «Дотоод код» or its «Ангилал» is missing in «Бүтээгдэхүүн»; correct it there and
+repeat. On the phone the filter list must show no oil.
+
+**8. Check the fields, then take a snapshot**
+
+```bash
+dc --profile sync run --rm airtable-sync python -m backend.airtable.sync --check
+```
+
+You should see: `airtable sync: 6 tables, 46 fields, 0 problems`. Otherwise it names the field; nothing was written.
+Now in Airtable: open the base → base history (clock, top right) → «Snapshots» → «Take a snapshot». It must be in the list.
+(Restoring a snapshot makes a **new** base. It is the last resort; the normal way back is `--undo`.)
+
+**9. Dry run: read everything, write nothing.** Only on your own screen; do not copy it into a chat, it shows customers.
+
+```bash
+dc --profile sync run --rm airtable-sync python -m backend.airtable.sync --dry-run
+```
+
+| Look at | It must be |
+|---|---|
+| Line `Airtable now` | The services, total, paid, debt and litres you know from Airtable |
+| Line `app: already in Airtable` | `64`. Its amounts differ from the line above only by what was changed in the app since the import |
+| Line `app: new` | `N` services |
+| `Үйлчилгээ: N to create`, `Борлуулалт: N to create` | The same `N` twice |
+| `Харилцагч`, `Машин`: to create | Only customers and trucks of the new services, or ones you know are missing |
+| Each `CHANGE` with old → new | Right, one by one. Above all «Үнэ» and «Төлсөн дүн» |
+| `To look at` | Read each line. `NOT SENT` must be solved in Airtable first |
+
+Stop if one old service is to be **created**, or a price change is not explained. Nothing has happened yet.
+
+**10. The first sync** (`N` from step 9)
+
+```bash
+dc --profile sync run --rm airtable-sync python -m backend.airtable.sync --first --new <N>
+dc --profile sync run --rm airtable-sync
+```
+
+You should see: `airtable sync: 66 services sent, 0 failed, ... (run 1: ...)`, then `0 services sent, 0 failed, 0 to look at`.
+With another number of new services it stops before writing. If Airtable breaks off in the middle
+(`ERROR`), repeat the second command: it continues and makes no second copies.
+
+Undo: `dc --profile sync run --rm airtable-sync python -m backend.airtable.sync --undo 1`. It puts the old values back, where
+nobody changed them after us, and lists the created records for you to delete by hand.
+
+**11. Look in Airtable:** 64 + `N` services, no key twice, the old sales still «Өмнөх бүртгэл», and the new services with
+customer, truck, sale and oil row. Totals as in step 9.
+
+**12. Turn on the timer**
+
+```bash
+cp deploy/systemd/ocp-airtable-sync.* /etc/systemd/system/ && systemctl daemon-reload
+systemd-analyze calendar '*-*-* 08..21:00/10:00 Asia/Ulaanbaatar'
+systemctl enable --now ocp-airtable-sync.timer
+systemctl start ocp-airtable-sync.service; journalctl -u ocp-airtable-sync -n 5 --no-pager
+systemctl list-timers ocp-airtable-sync.timer --no-pager
+```
+
+You should see: `0 services sent, 0 failed, 0 to look at` and the next run within 10 minutes (between 08:00 and 22:00). Undo:
+`systemctl disable --now ocp-airtable-sync.timer`. After the next real service, check that it is in Airtable within 10 minutes.
+
+### Every day
+
+- Log: `journalctl -u ocp-airtable-sync -n 20 --no-pager`. It holds counts only.
+- `failed` is not 0, or `to look at` is not 0: run `--dry-run` (step 9); the list at the end says which service and why.
+  A refused service is tried again every hour, and at once when it is changed in the app.
+- `ERROR Airtable cannot be reached`: nothing to do, the next run continues. `ERROR ... 401`: new token (steps 1 and 2).
+- **Do not delete** records the app made, and do not change the key fields («Утасны түлхүүр», «Улсын дугаар», «Үйлчилгээ»,
+  «Түлхүүр», «Мөр»). A deleted record is not made again: its service is held back and listed. Restore it from the trash.
+- A service deleted in the app stays in Airtable and is listed in `--dry-run`. Delete it there by hand, with its sale and goods.
+- «Буцаах» in the app: «Төлсөн дүн» becomes 0 and «Төлсөн огноо» empty, if the app sent them. A payment that was typed or
+  imported in Airtable stays and is listed.
+
+### Going back, without losing a service
+
+Turning off the timer is enough: the old app ignores the two tables. Only if the code must go back too:
+
+```bash
+systemctl disable --now ocp-airtable-sync.timer
+systemctl start ocp-backup.service
+(cat backend/database/migrations/017_airtable_sync.down.sql;
+ echo "DELETE FROM schema_migrations WHERE version = '017';") \
+  | dc exec -T db psql -U oil -d oil_change --single-transaction -v ON_ERROR_STOP=1
+git checkout <old commit> && dc build && dc up -d
+```
+
+Continue to `git checkout` only if the output ended with `DELETE 1` and no error. The record IDs wait in `airtable_sync_undo`.
+**Forward again:** `git checkout main`, build, step 7 and the timer. The next run sends what changed meanwhile.

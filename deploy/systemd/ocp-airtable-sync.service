@@ -1,0 +1,15 @@
+# App -> Airtable, every 10 minutes (Airtable task 4), started by ocp-airtable-sync.timer.
+# Install: docs/deploy.md §19, only after the first sync by hand. Nothing changed = no request to Airtable. If Airtable
+# is down, this run ends as "failed", the next one continues, and the app does not notice. The log has counts only:
+#   journalctl -u ocp-airtable-sync -n 20 --no-pager
+[Unit]
+Description=Oil change predictor: send new and changed services to Airtable
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/oil-change-predictor
+# Profile "sync": the airtable-sync service is never started by `up -d`, only by this run.
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile sync run --rm --no-deps -T airtable-sync
+TimeoutStartSec=15min

@@ -8,6 +8,8 @@ and works over https://localhost" check is in docs/deploy.md §5 (done by hand /
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,24 +28,38 @@ ENV_EXAMPLE = (ROOT / ".env.prod.example").read_text(encoding="utf-8")
 # ==========================================================================
 
 def test_four_services() -> None:
-    """`up -d` starts these four; artlab-sync (9.6b-3) and airtable-products (Airtable task 5) only run under
-    the "sync" profile."""
+    """`up -d` starts these four; artlab-sync (9.6b-3) and the two Airtable containers (tasks 4, 5) only run
+    under the "sync" profile."""
     always = {name for name, s in SERVICES.items() if not s.get("profiles")}
     assert always == {"db", "api", "ui", "caddy"}
-    assert set(SERVICES) - always == {"artlab-sync", "airtable-products"}
+    assert set(SERVICES) - always == {"artlab-sync", "airtable-products", "airtable-sync"}
 
 
 def test_airtable_token_only_in_its_own_container() -> None:
-    """Airtable task 5: the web app never holds the token, and the examples hold no value."""
-    copy = SERVICES["airtable-products"]
-    assert copy["image"] == SERVICES["api"]["image"] and copy["profiles"] == ["sync"]
-    assert copy["command"] == ["python", "-m", "backend.airtable.products"]
-    assert not any("PASSWORD" in k and k != "POSTGRES_PASSWORD" or "SECRET" in k for k in copy["environment"])
-    holders = {name for name, s in SERVICES.items() if any("AIRTABLE" in k for k in s.get("environment") or {})}
-    assert holders == {"airtable-products"}
+    """Airtable tasks 4 and 5: the web app never holds a token, each container only its own, the examples no value."""
+    for name, module in (("airtable-products", "products"), ("airtable-sync", "sync")):
+        one = SERVICES[name]
+        assert one["image"] == SERVICES["api"]["image"] and one["profiles"] == ["sync"]
+        assert one["command"] == ["python", "-m", f"backend.airtable.{module}"]
+        assert not any("PASSWORD" in k and k != "POSTGRES_PASSWORD" or "SECRET" in k for k in one["environment"])
+    holders = {(name, k) for name, s in SERVICES.items() for k in s.get("environment") or {} if "AIRTABLE" in k}
+    assert holders == {("airtable-products", "AIRTABLE_READ_TOKEN"), ("airtable-products", "AIRTABLE_BASE_ID"),
+                       ("airtable-sync", "AIRTABLE_WRITE_TOKEN"), ("airtable-sync", "AIRTABLE_BASE_ID")}
     for example in (".env.example", ".env.prod.example"):
         lines = (ROOT / example).read_text(encoding="utf-8").splitlines()
-        assert {"AIRTABLE_READ_TOKEN=", "AIRTABLE_BASE_ID="} <= set(lines)
+        assert {"AIRTABLE_READ_TOKEN=", "AIRTABLE_WRITE_TOKEN=", "AIRTABLE_BASE_ID="} <= set(lines)
+
+
+def test_airtable_sync_timer_runs_every_10_minutes_in_the_day() -> None:
+    service = (ROOT / "deploy/systemd/ocp-airtable-sync.service").read_text(encoding="utf-8")
+    timer = (ROOT / "deploy/systemd/ocp-airtable-sync.timer").read_text(encoding="utf-8")
+    assert "--profile sync run --rm --no-deps -T airtable-sync\n" in service and "Type=oneshot" in service
+    times = [line for line in timer.splitlines() if line.startswith("OnCalendar=")]
+    assert times == ["OnCalendar=*-*-* 08..21:00/10:00 Asia/Ulaanbaatar", "OnCalendar=*-*-* 22:00:00 Asia/Ulaanbaatar"]
+    assert "Unit=ocp-airtable-sync.service" in timer
+    if shutil.which("systemd-analyze"):  # Linux only (CI): systemd itself understands the lines
+        for line in times:
+            subprocess.run(["systemd-analyze", "calendar", line.split("=", 1)[1]], check=True, capture_output=True)
 
 
 def test_airtable_timer_copies_the_list_every_morning() -> None:

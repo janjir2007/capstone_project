@@ -1,7 +1,7 @@
 # Airtable task 4: app → Airtable, one way — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: approved by Ari on 2027-01-01, being built. "Changes after approval" wins over the older text. Branch `airtable-4-sync`, from `main` @ `2537ec7`.
+> STATUS: approved by Ari on 2027-01-01, built, not deployed. "Changes after approval" wins over the older text. Branch `airtable-4-sync`, from `main` @ `2537ec7`.
 
 **Goal:** Every service, its sale and its goods appear in Airtable by themselves, once, with the same amounts as in the app.
 
@@ -32,6 +32,14 @@ services go to Airtable. Our database is the master; the web app never talks to 
 6. All field IDs and choices are given (`backend/airtable/fields.py`). «Нэр» of a customer is written only when it is empty.
    New trucks get «Эх сурвалж» = «Апп». No other field is written, no new choice is ever created.
 7. «Тос» has three choices. Another grade is not written and is listed, like its missing oil row.
+
+Decided while building:
+
+8. "What the app itself sent" is taken literally: a value that was already in Airtable and only equal to ours is not ours.
+   So «Буцаах» on one of the 64 imported services keeps the payment in Airtable and lists it.
+9. A service saved before the payer question has no payer: its payer, company and, if the sale exists, buyer type are not touched.
+10. A record with another «Апп ID» than ours is never taken over; the service is held back and listed.
+11. A record we know that was deleted in Airtable is not made again: the service is held back and listed.
 
 ## What differs from the private plan
 
@@ -174,22 +182,22 @@ the read token. `airtable-products` does not get the write token. `api` and `ui`
 
 ## Build steps (tests first in each, commit after each)
 
-- [ ] **1. Migration.** `017_airtable_sync.{up,down}.sql`, `tests/test_migration_017.py`, table lists in the older tests. Tests: no
+- [x] **1. Migration.** `017_airtable_sync.{up,down}.sql`, `tests/test_migration_017.py`, table lists in the older tests. Tests: no
   service changes; up, down, up keeps every record ID; deleting a service keeps its row.
-- [ ] **2. Products.** `products.py`, `items.py`, their tests. Tests: three oils copied; never in `GET /products/filters`; refused in
+- [x] **2. Products.** `products.py`, `items.py`, their tests. Tests: three oils copied; never in `GET /products/filters`; refused in
   `POST /services` and `PUT …/items`; missing oil = error, filters still copied.
-- [ ] **3. What to send.** `backend/airtable/fields.py` (IDs), `records.py` (our row → fields, no network),
+- [x] **3. What to send.** `backend/airtable/fields.py` (IDs), `records.py` (our row → fields, no network),
   `tests/test_airtable_records.py`. Tests: every row of "What is written"; total empty, 0 and with filters; paid, not paid, taken
   back; company; old sale; grade changed; filter removed; second service that day.
-- [ ] **4. Sync.** `client.py` (shared reading, writing, waiting), `sync.py`, `tests/test_airtable_sync.py` with a **fake Airtable** in memory
+- [x] **4. Sync.** `client.py` (shared reading, writing, waiting), `sync.py`, `tests/test_airtable_sync.py` with a **fake Airtable** in memory
   that behaves like the real one: leaves out empty fields and unticked boxes, upsert with 0, 1 and 2 matches, 10
   records at most, refuses formulas and unknown choices, 429, 5xx, lost answers. Tests: second run = 0 calls; 64 old
   ones matched, none created; each step failing once, then complete without copies; plate and date changed; Review
   Focus 1–5; dry run writes nothing and equals the real run; wrong `--new` writes nothing; undo; the log holds no name,
   plate, phone, amount or token; no DELETE request exists.
-- [ ] **5. Server parts.** Compose, `.env.example` names, `deploy/systemd/ocp-airtable-sync.{service,timer}`. Tests: who gets which token;
+- [x] **5. Server parts.** Compose, `.env.example` names, `deploy/systemd/ocp-airtable-sync.{service,timer}`. Tests: who gets which token;
   the timer's hours.
-- [ ] **6. Finish.** `data_dictionary.md`, `deploy.md` section 19, notes. Full `pytest -v`, rehearsal on a made-up copy with the fake Airtable
+- [x] **6. Finish.** `data_dictionary.md`, `deploy.md` section 19, notes. Full `pytest -v`, rehearsal on a made-up copy with the fake Airtable
   (64 old + 2 new services; old app → up → first sync → second run → undo → down → up), push, CI green, handoff report.
 
 Not in this task: direct sales, oil by package, opened barrels, discount, part payment (task 7); reading anything back.
