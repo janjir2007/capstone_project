@@ -1,10 +1,10 @@
 # PROJECT_STATE — "Oil Change Predictor" (Geo-Expert LLC)
 
-- **Version:** 2.24
-- **Last updated:** 2026-12-27 (Airtable tasks 1, 2 and 3 live; only the lines about them, 9.16b/c and the server version were updated)
+- **Version:** 2.25
+- **Last updated:** 2027-01-01 (Airtable task 5 live, new order; only the lines about the Airtable tasks and the server version were updated)
 - **Phase:** POST-CAPSTONE — real daily tool for Geo-Expert. Demo data wiped 11-05 → every record from now on is real.
 - **Live:** https://app.geoexpert.mn (the old sslip.io address is no longer served)
-- **Health:** 🟢 Airtable tasks 1, 2 and 3 deployed 12-27, server on `b046cb3`. Migrations on server up to **015**. API contract **v0.25**. 64 services, unchanged by the update. No contract companies yet, so only «Жолооч» can be the payer. Messenger bot ON in Meta dev mode (only app-role users). Artlab payments ⏸ blocked on Artlab (no sales endpoint).
+- **Health:** 🟢 Airtable tasks 1, 2, 3 and 5 live, server on `2537ec7`. Migrations on server up to **016**. API contract **v0.26**. 66 services. No contract companies yet, so only «Жолооч» can be the payer. Messenger bot ON in Meta dev mode (only app-role users). Artlab payments ⏸ blocked on Artlab (no sales endpoint).
 
 > Structure: §0–§9 = CURRENT truth. The ARCHIVE at the end is v2.18 unchanged (capstone). Where they disagree, §0–§9 win. v2.22 adds D-134–D-143. D-117…D-126 live only in v2.20 (never committed) → Ari to upload v2.20 so PM can copy them in.
 
@@ -17,7 +17,7 @@
 3. **Artlab:** blocked. Daily sales are inventory sales in Artlab's financial system and have no API endpoint (Ider, 11-05). API user has full read+write rights and cannot be restricted. Payment status = manual in our app until then (9.16b).
 4. **Deadlines:** first real truck → day-34 km check ~5 weeks later. **Before the first real km check:** App Review done, or remove MESSENGER_PAGE_USERNAME (link off). CallPro auto SMS (9.11) live before **2027-01-16**.
 5. **Next for Ari:** record the first real truck; answer A/B/C for payments (§7.1); check DigitalOcean backups (§7.2); Viber questions to Ider; Meta portfolio + verification; switch off old n8n workflow; show `git status` of the Mac repo (shows ✗).
-6. **Next Claude Code task:** Airtable task 5 (filters), built, not deployed (phone test, merge, deploy.md §18): docs/archive/plans/airtable_5_plan.md. Order after it: 7, 4, 6.
+6. **Next Claude Code task:** Airtable task 4 (app → Airtable, one way): approved, being built, docs/archive/plans/airtable_4_plan.md. Order after it: 7, then 6.
 
 ### How we work
 - PM chat plans, writes short briefs (goal, deliverable, done-when, do-not), reviews handoffs critically. Ari pastes briefs into Claude Code and handoffs back.
@@ -88,8 +88,9 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | AT-2 | Airtable task 2: «Спидометр ажиллахгүй», replaced odometer, «Км зөв үү?» above 1 500 km/day; migration 014 | ✅ deployed 12-27, same PR (docs/archive/plans/airtable_2_plan.md) |
 | AT-2 cleanup | One-time fix of old records: 7 made-up km, 2 prices, 19 plate spellings | ✅ done 12-27; 64 services; old values kept in table `cleanup_airtable_2` |
 | AT-3 | Airtable task 3: debt rules (phone, payer, contract companies); migration 015 | ✅ deployed 12-27, PR #4, `b046cb3` (docs/archive/plans/airtable_3_plan.md). Open: add the contract companies (deploy.md §17, step 7) |
-| AT-5 | Airtable task 5: filters with their own price, amount owed = service + filters, product list from Airtable; migration 016 | 🔨 built 12-27 on branch `airtable-5-filters`, API contract v0.26, NOT deployed: waits for the phone test and the merge (deploy.md §18) |
-| AT-7, 4, 6 | Sales · Airtable sync · SMS name + CallPro (in this order) | not started |
+| AT-5 | Airtable task 5: filters with their own price, amount owed = service + filters, filter list from Airtable; migration 016 | ✅ live, PR #5, `2537ec7` (docs/archive/plans/airtable_5_plan.md) |
+| AT-4 | Airtable task 4: app → Airtable, one way (services, sales, goods); migration 017 | 🔨 approved 01-01, being built on branch `airtable-4-sync` (docs/archive/plans/airtable_4_plan.md) |
+| AT-7, 6 | Sales · SMS name + CallPro (in this order, after AT-4) | not started |
 | OPS-1 | Server reboot (Ubuntu says restart required) | ⏳ quiet time, after backup |
 | OPS-2 | Switch off old n8n Messenger workflow | ⏳ Ari |
 
@@ -107,7 +108,7 @@ Internal website for Geo-Expert (phone + computer), HTTPS, one shared password (
 | D-139 | 11-05 | Artlab: API user has full read+write rights, cannot be restricted (Ider). Connection geoexpert (connId 81188084654280219) has 12 POS bills ever (2025-02-21…03-27) and 0 invoices; daily sales are inventory sales in the financial system with no API endpoint → payment matching blocked on Artlab. Credentials stay only in the sync container (.env, never API); allow-list now incl. GET /invoices + GET /info/branches; probes print counts only; no timers; never Postman with this account. Possible workaround to ask: Account transaction report on the receivables account (per-company Авлага) | APPROVED (PM) |
 | D-140 | 11-05 | 9.16a plate screen as in §1. Payment status will be marked by hand in our app until Artlab works (9.16b); unpaid label = «Авлага», paid = «Төлсөн» | APPROVED by Ari |
 | D-141 | 11-05 | Domain = app.geoexpert.mn (geoexpert.mn registered + DNS at Datacom, nameservers dns.mn). Only an A record app → 168.144.143.203 added; website (@, www → 202.131.4.3) and Google/mail records untouched. DOMAIN in .env switched; Caddy got the certificate; Meta webhook = https://app.geoexpert.mn/messenger/webhook | DONE |
-| D-142 | 11-05 | Migrations: 011 Messenger, 012 reading reviewed_at. Next free = 013 (whichever of 9.16b / 9.2 is built first). Update 12-27: 013 = payment, 014 = odometer flags, 015 = debt rules, 016 = filters (AT-5, not deployed) → photos (9.2) take the next free number | NOTED |
+| D-142 | 11-05 | Migrations: 011 Messenger, 012 reading reviewed_at. Next free = 013 (whichever of 9.16b / 9.2 is built first). Update 12-27: 013 = payment, 014 = odometer flags, 015 = debt rules, 016 = filters (AT-5), 017 planned for AT-4 → photos (9.2) take the next free number | NOTED |
 | D-143 | 11-05 | Process: plans saved as docs/archive/plans/*.md; secrets typed by Ari on the server with nano (not echo, not chat, not screenshots); check .env with name + length only (`awk -F= '/^NAME/{print $1, length($2)}' .env`); Caddyfile change → `restart caddy` | APPROVED (PM) |
 
 ---

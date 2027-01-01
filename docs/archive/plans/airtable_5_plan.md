@@ -1,7 +1,7 @@
 # Airtable task 5: filters with their own price — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
-> STATUS: approved by Ari on 2026-12-27, built, not merged and not deployed. "Changes after approval" wins over the older text. Branch `airtable-5-filters`, from `main` @ `b046cb3`.
+> STATUS: approved by Ari on 2026-12-27, built and live (PR #5, server on `2537ec7`). "Changes after approval" wins over the older text. Branch `airtable-5-filters`, from `main` @ `b046cb3`.
 
 **Goal:** Every service says which filters we supplied and what they cost, and every place that shows or checks
 money uses service price + filters.

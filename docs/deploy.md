@@ -1186,7 +1186,7 @@ stays. The old app shows a company's debt as the truck's debt; the payers, appro
 
 ## 18. Airtable task 5: filters, filter list from Airtable (migration 016)
 
-**Not done yet.** Same rules as sections 16 and 17: one step at a time, stop if a result differs, not 03:00-04:00 and not
+**Done:** server on `2537ec7`, 66 services. The steps stay here for going back. Same rules as sections 16 and 17: one step at a time, stop if a result differs, not 03:00-04:00 and not
 07:30. `<...>` are placeholders: never write a real token, base ID, plate or phone in this file.
 
 **1. Create the token** (on the computer, in Airtable)
