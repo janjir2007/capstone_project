@@ -4,7 +4,8 @@ Run it ONLY through ``deploy/scripts/wipe_demo.sh``: that script takes a backup 
 file name here (``--after-backup``); without it this refuses to start.
 
 What is emptied: companies, vehicles, service_records, reminders_sent, reminder_stops (driver
-phones that asked for no messages, migration 006, task 9.5b; skipped on an older database), plus every table that
+phones that asked for no messages, migration 006, task 9.5b), airtable_sync and airtable_changes (017); a table
+an older database does not have is skipped. Plus every table that
 references them through a foreign key, found from the database itself (today: predictions and
 reminders), so a table added later cannot be forgotten or block the wipe.
 What is kept: destinations (route lookup, D-064) and schema_migrations (migrate.py's record).
@@ -27,7 +28,8 @@ import psycopg
 
 from backend.api.config import ConfigError, load_settings
 
-CORE_TABLES = ("companies", "vehicles", "service_records", "reminders_sent", "reminder_stops")
+CORE_TABLES = ("companies", "vehicles", "service_records", "reminders_sent", "reminder_stops",
+               "airtable_sync", "airtable_changes")  # IDs restart at 1: an old record ID would hit a wrong service
 KEEP_TABLES = ("destinations", "schema_migrations")
 
 # Foreign keys inside the current schema: (referencing table, referenced table).
